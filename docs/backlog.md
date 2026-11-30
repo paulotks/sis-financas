@@ -15,7 +15,6 @@ O que se sabe basta; cabe entre quaisquer outros.
 
 | # | Item | Tam. | Base | Spec | O que já se sabe |
 |---|---|---|---|---|---|
-| 18 | Orçamento: sugerir pela média de 3 meses | P | não | — | Menos urgente: o orçamento já foi definido |
 
 ## 2. Precisa de spec
 

@@ -6,7 +6,7 @@ Comece por aqui. Como mexer nestes arquivos (abrir, especificar, entregar um ite
 
 - **Em andamento:** nada.
 - **Parado esperando um fato:** 12, 65 e 66 esperam a próxima virada de fatura.
-- **Próximo:** o Paulo escolhe entre "Pronto para fazer" e "Precisa de spec" (84, lançamentos manuais, é o maior buraco).
+- **Próximo:** "Pronto para fazer" está vazio: a próxima é uma spec de "Precisa de spec" (84, lançamentos manuais, é o maior buraco).
 
 ## Arquivos
 
@@ -31,7 +31,7 @@ Comece por aqui. Como mexer nestes arquivos (abrir, especificar, entregar um ite
 | [avisos](specs/avisos.md): dado que falta | 67, 69, 70, 71 | entregue |
 | [lote-7](specs/lote-7.md): Contas do mês | 79, 80, 81 | entregue |
 
-Itens entregues sem spec (o que se sabe ficou na própria linha, em [entregues](entregues.md)): 41 a 62, 72 a 77, 82.
+Itens entregues sem spec (o que se sabe ficou na própria linha, em [entregues](entregues.md)): 16, 18, 19, 41 a 62, 72 a 78, 82.
 
 ## Termos
 

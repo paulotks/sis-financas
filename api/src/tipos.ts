@@ -193,6 +193,7 @@ export interface LinhaOrcamento {
   grupo: Grupo;
   planejado: number | null;
   realizado: number;
+  sugerido: number | null; // o normal da categoria (mediana dos 3 últimos meses fechados); nulo = sem normal
 }
 export interface LinhaRenda {
   categoria_id: number;

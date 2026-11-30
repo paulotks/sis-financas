@@ -68,6 +68,7 @@ export default function Orcamento() {
       </div>
       <p className="mudo pequeno">
         Só pessoa física. Digite o planejado na própria linha: ele vale deste mês em diante, até você mudar. Meses anteriores não mudam.
+        O valor apagado no campo vazio é o normal da categoria (mediana dos 3 últimos meses): só sugestão, não conta como planejado.
       </p>
 
       <div className="tabela-wrap">
@@ -174,7 +175,7 @@ function Linha({ l, mes, onSalvar }: { l: LinhaOrcamento; mes: string; onSalvar:
     <tr>
       <td><span className="ponto" style={{ background: l.cor ?? "var(--mudo)" }} />{l.categoria}</td>
       {/* em categoria de renda o planejado é a renda esperada, que fica no grupo de cima */}
-      <td>{l.grupo === "renda" ? <span className="mudo num">—</span> : <CampoDinheiro valor={l.planejado} rotulo={`Planejado para ${l.categoria}`} onSalvar={onSalvar} />}</td>
+      <td>{l.grupo === "renda" ? <span className="mudo num">—</span> : <CampoDinheiro valor={l.planejado} sugestao={l.sugerido} rotulo={`Planejado para ${l.categoria}`} onSalvar={onSalvar} />}</td>
       <td className="num">
         {l.realizado
           ? <Link to={`/lancamentos?mes=${mes}&categoria=${l.categoria_id}`}>{dinheiro(l.realizado)}</Link>

@@ -363,7 +363,7 @@ export function criarServidor(base: string) {
   servidor.registerTool(
     "orcamento",
     {
-      description: "Renda esperada × planejado × gasto no mês (só PF), por categoria. planejado ou esperada null = nunca definido; sugerida = mediana dos 3 últimos meses fechados.",
+      description: "Renda esperada × planejado × gasto no mês (só PF), por categoria. planejado ou esperada null = nunca definido; sugerida (renda) e sugerido (gasto) = mediana dos 3 últimos meses fechados, só sugestão (null = sem normal).",
       inputSchema: { mes },
       annotations: LEITURA,
     },
@@ -378,7 +378,7 @@ export function criarServidor(base: string) {
           gasto_sem_categoria: reais(o.sem_categoria),
           renda: o.renda.map((l) => ({ categoria_id: l.categoria_id, categoria: l.categoria, esperada: reais(l.planejado), sugerida: reais(l.sugerido), entrou: reais(l.recebido) })),
           entrou_sem_categoria: reais(o.entradas_sem_categoria),
-          linhas: o.linhas.map((l) => ({ categoria_id: l.categoria_id, categoria: l.categoria, grupo: l.grupo, planejado: reais(l.planejado), gasto: reais(l.realizado) })),
+          linhas: o.linhas.map((l) => ({ categoria_id: l.categoria_id, categoria: l.categoria, grupo: l.grupo, planejado: reais(l.planejado), sugerido: reais(l.sugerido), gasto: reais(l.realizado) })),
         };
       }),
   );

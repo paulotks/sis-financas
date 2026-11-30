@@ -314,8 +314,14 @@ app.get("/api/orcamento", async (req): Promise<Orcamento> => {
   const { mes } = z.object({ mes: z.string().regex(mesRe) }).parse(req.query);
   const gastos = gastosPorCategoria(mes, "PF");
   const { cats, anteriores, orcado, esperada, origem, metas } = reguaDoMes(mes, diaDeHoje().slice(0, 7));
+  const normalDe = normalPorCategoria(anteriores);
   const linhas = cats
-    .map((c) => ({ ...c, planejado: c.grupo === "renda" ? null : c.planejado, realizado: gastos.find((g) => g.categoria_id === c.categoria_id)?.total ?? 0 }))
+    .map((c) => ({
+      ...c,
+      planejado: c.grupo === "renda" ? null : c.planejado,
+      realizado: gastos.find((g) => g.categoria_id === c.categoria_id)?.total ?? 0,
+      sugerido: c.grupo === "renda" ? null : normalDe(c.categoria_id),
+    }))
     .filter((c) => c.grupo !== "renda" || c.realizado); // renda só aparece se teve saída (para o total bater com o Resumo)
   const entradas = db.prepare(
     `SELECT l.categoria_id, substr(l.data,1,7) AS mes, SUM(${ENTRADA}) AS total ${BASE_RESUMO} GROUP BY 1, 2 HAVING COUNT(${ENTRADA}) > 0`,
