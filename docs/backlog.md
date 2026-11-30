@@ -15,6 +15,7 @@ O que se sabe basta; cabe entre quaisquer outros.
 
 | # | Item | Tam. | Base | Spec | O que já se sabe |
 |---|---|---|---|---|---|
+| 84 | Lançamentos manuais (era a fase 5) | G | migração | [lote-8](specs/lote-8.md) | Para o que não vem pelo Open Finance: cartões fora dele (hoje só como orçamento na categoria "Cartões não conectados", item 9), dinheiro vivo e benefício em cartão próprio (vale-alimentação ou refeição). Decidir: onde entram, se somam nos totais, como não duplicar quando a fatura também chega por outro caminho, e o MCP. Enquanto não existe, benefício assim fica fora da renda esperada também, senão a régua sobe sem o gasto que a consome |
 
 ## 2. Precisa de spec
 
@@ -22,7 +23,6 @@ O que se sabe basta; cabe entre quaisquer outros.
 
 | # | Item | Tam. | Base | Spec | O que já se sabe |
 |---|---|---|---|---|---|
-| 84 | Lançamentos manuais (era a fase 5) | G | migração | `#precisa-spec` | Para o que não vem pelo Open Finance: cartões fora dele (hoje só como orçamento na categoria "Cartões não conectados", item 9), dinheiro vivo e benefício em cartão próprio (vale-alimentação ou refeição). Decidir: onde entram, se somam nos totais, como não duplicar quando a fatura também chega por outro caminho, e o MCP. Enquanto não existe, benefício assim fica fora da renda esperada também, senão a régua sobe sem o gasto que a consome |
 | 85 | Importar regras e assinaturas do sistema antigo (era a fase 6) | M | regrava categorias | `#precisa-spec` | Script opcional e explícito, só regras e assinaturas (o histórico fica lá). Nunca escreve na base antiga. O 44 (índices) já está feito, como pedia. Regra importada recategoriza o histórico: prévia antes, como no `criar_regra` |
 | 10 | Cartão pela competência da fatura, não pela data da parcela (era a fase 3) | G | não | `#precisa-spec` | Dados existem: a maioria dos lançamentos de cartão já tem `fatura_id`. Muda os totais de **todos** os meses e o orçamento: conversar antes. A projeção de parcelas futuras já existe (71, Análises G); o que falta da fase 3 é isto. Não misturar com o 65 |
 | 64 | Frente Nubank | M | regrava categorias | `#precisa-spec` (base: [adaptadores](specs/adaptadores.md)) | Já existe: Pix no crédito (54). Entra: caixinha sem nome (62). Exceções do 70: as últimas parcelas de compra antecipada não vêm. Extrato da caixinha conferido: guardar não aparece com nome nenhum, e só há candidatas a retirada, entradas "Transferência Recebida" sem pagador (`operationType` `OUTROS`), que podem ser outra coisa. Sem como distinguir, não entra em `internos`; quem reconhecer marca à mão |
