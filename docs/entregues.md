@@ -5,6 +5,27 @@ O que falta está no [backlog](backlog.md); o mapa de tudo, no [índice](README.
 
 Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ver a skill `backlog` em `.claude/skills/`).
 
+## Lote 8: lançamentos manuais, item 84 (2026-11-30)
+
+Spec: [lote-8](specs/lote-8.md). Para o que não vem pelo Open Finance: cartão fora dele, vale-alimentação ou refeição.
+
+- **Conta manual** (migração 17): `contas.item_id` nulo, cartão ou carteira, sem conexão falsa (a sincronização e Conexões só leem
+  `conexoes`). Soma em tudo, menos no patrimônio. Contas: "Nova conta manual", e o cartão edita dias, "começa em" e o texto do pagamento.
+- **Lançamento manual** (`manual-<uuid>`): Lançamentos ganha "Novo lançamento", Editar e Apagar; no cartão, a fatura é sugerida pela data e
+  pelo fechamento. Não aceita fatura de antes do "começa em".
+- **Pagamento vinculado:** do "começa em" em diante, a saída de conta conectada (não cartão) que contém o texto vira Pagamento de fatura, no
+  cálculo de categoria (acima das regras, abaixo da edição à mão). "Buscar pagamentos" acha o texto. Marca avulsa ao escolher Pagamento de
+  fatura numa saída de conta. Pix no crédito que paga o cartão manual continua resolvido.
+- **Valor da fatura e resto** (migração 18, `faturas_manuais`): o valor é digitado na linha do cartão em Contas do mês. O que não foi lançado
+  vira a linha "Fatura (não detalhado)" (lançamento mantido pelo app, no vencimento, em "Cartões não conectados", que entrou em
+  `NOMES_FIXOS`): soma em tudo sem SQL novo, não se edita, fica fora de Recorrentes e some ao detalhar.
+- **Contas do mês:** a fatura do cartão manual, paga pelo vínculo ou pela marca na janela do fechamento ao da seguinte; sem valor, estimada
+  pela média das 3 últimas (do mês atual em diante; só para ver).
+- **MCP:** conta e lançamento manual (criar, editar, apagar em duas etapas), `candidatos_pagamento_manual`, `definir_fatura_manual` e
+  `detalhar_fatura` (tudo ou nada; recusa soma acima do valor e compra repetida).
+- Conferido na cópia da base: as migrações mantêm todas as linhas, e sem conta manual nenhuma categoria muda. Duas revisões independentes
+  (uma por fatia). De fora, como na spec: conta Dinheiro, carga automática do VR e lançar à mão em conta conectada.
+
 ## Itens pequenos do backlog (2026-11-30)
 
 | # | Melhoria | Tam. | Base | Como ficou | Status |

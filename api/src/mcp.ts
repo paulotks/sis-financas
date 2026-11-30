@@ -9,7 +9,7 @@ import { z } from "zod";
 import { GRUPOS } from "./grupos.js";
 import { chaveDe } from "./recorrentes.js"; // função pura, sem base
 import type {
-  Analises, ApagarContaManual, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, ContaLinha, Contas, Lancamento, LancamentoEditado, ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio,
+  Analises, ApagarContaManual, CandidatosDoCartao, FaturaManual, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, ContaLinha, Contas, Lancamento, LancamentoEditado, ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio,
   PreviaRegra, Recorrente, Regra, RegraCriada, Resumo, Ritmo, Sincronizacao, TotaisLancamentos,
 } from "./tipos.js"; // o formato das respostas da API; só tipo, some na compilação
 
@@ -100,7 +100,13 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
   fatura (mês do vencimento). Pagamento vinculado: do comeca_em em diante, a saída de conta conectada (não cartão) cujo nome contém o
   texto_pagamento do cartão vira Pagamento de fatura (fora do resumo), porque as compras já contam; antes do comeca_em continua gasto. Não é
   regra de categoria. Nome que muda todo mês: marca avulsa (categorizar_lancamento com paga_cartao_manual). Você cria, edita e apaga conta e
-  lançamento manual; apagar é em duas etapas (a primeira só mostra o que vai sumir: mostre ao Paulo antes da segunda). Do banco, nada se apaga.`;
+  lançamento manual; apagar é em duas etapas (a primeira só mostra o que vai sumir: mostre ao Paulo antes da segunda). Do banco, nada se apaga.
+  Fatura do cartão manual: o Paulo dá só o valor durante o mês (definir_fatura_manual); o que não foi lançado vira a linha "Fatura (não
+  detalhado)" no dia do vencimento, em Cartões não conectados, que não se edita e vai a zero ao detalhar. No fim do mês, com a fatura
+  detalhada, use detalhar_fatura (as compras contam na data delas: parte do gasto pode mudar do mês do vencimento para o da compra; o
+  total não muda). Antes do comeca_em do cartão não há fatura nem compra (o pagamento ainda era gasto). Em compromissos_do_mes a fatura
+  do cartão manual vem com cartao_manual: true; sem valor, é estimada pela média (aviso, não soma). O lançamento com resto_da_fatura: true é
+  essa linha: não se edita nem se apaga (muda pelo valor da fatura ou ao lançar as compras).`;
 
 const texto = (dados: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(dados) }] });
 const falha = (mensagem: string): CallToolResult => ({ isError: true, content: [{ type: "text", text: mensagem }] });
@@ -131,7 +137,7 @@ const enxugar = (l: Lancamento) => ({
   ...(l.ignorado && { ignorado: true }),
   ...(l.notas && { notas: l.notas }),
   ...(l.tags?.length && { tags: l.tags }),
-  ...(l.manual && { manual: true }),
+  ...(l.resto ? { resto_da_fatura: true } : l.manual && { manual: true }),
   ...(l.fatura_mes && { fatura: l.fatura_mes }),
   ...(l.paga_conta_id && { paga_cartao_manual: l.paga_conta_id }),
 });
@@ -328,7 +334,8 @@ export function criarServidor(base: string) {
                   ...(l.marcada && { marcada_a_mao: true }),
                 }
               : {
-                  pago_em: l.pago_em, ...(l.estimada && { estimada: true }), ...(l.sem_fatura && !l.estimada && { banco_nao_mandou_a_fatura: true }),
+                  ...(l.manual && { cartao_manual: true }),
+                  pago_em: l.pago_em, ...(l.estimada && { estimada: true }), ...(l.sem_fatura && !l.estimada && (l.manual ? { sem_valor_da_fatura: true } : { banco_nao_mandou_a_fatura: true })),
                   ...(l.foi_para && { saldo_foi_para_a_fatura_de: l.foi_para }), ja_comprometido: reais(l.comprometido),
                   recorrentes_do_cartao: l.recorrentes.map((r) => ({ nome: r.nome, valor: reais(r.valor), ...(r.prevista && { prevista: true }) })),
                   parcelas: l.parcelas.map((p) => ({ descricao: p.descricao, parcela: `${p.parcela}/${p.total}`, valor: reais(p.valor), ...(p.prevista && { prevista: true }) })),
@@ -843,6 +850,46 @@ export function criarServidor(base: string) {
         if (id === undefined) return enxugar(await chamar<Lancamento>("POST", "/api/lancamentos/manuais", corpo));
         if (!Object.values(corpo).some((v) => v !== undefined)) throw new Error("Nada para mudar.");
         return enxugar(await chamar<Lancamento>("PATCH", `/api/lancamentos/manuais/${encodeURIComponent(id)}`, corpo));
+      }),
+  );
+
+  servidor.registerTool(
+    "definir_fatura_manual",
+    {
+      description: "Define o valor da fatura de um cartão manual num mês de vencimento (o total que a fatura cobra); 0 tira o valor. O que ainda não foi lançado vira a linha \"Fatura (não detalhado)\", no dia do vencimento, em Cartões não conectados: o total do mês fica certo antes de detalhar. Devolve o resto. Só com o ok do Paulo.",
+      inputSchema: { id: z.string().uuid().describe("id do cartão manual (em contas, manual: true)"), mes: mes.describe("AAAA-MM do vencimento"), valor: z.number().min(0).max(1e9).describe("em reais") },
+      annotations: TROCA,
+    },
+    (a) =>
+      tentar(async () => {
+        const f = await chamar<FaturaManual>("PUT", `/api/contas/manuais/${a.id}/faturas/${a.mes}`, { valor: Math.round(a.valor * 100) });
+        return { mes: f.mes, valor: reais(f.valor), nao_detalhado: reais(f.resto) };
+      }),
+  );
+
+  servidor.registerTool(
+    "detalhar_fatura",
+    {
+      description: "Lança as compras de uma fatura de cartão manual numa chamada só, a partir da fatura detalhada (tudo ou nada). Precisa do valor da fatura antes (definir_fatura_manual). Recusa tudo se a soma das compras da fatura passar do valor (compra repetida ou fatura errada) ou se uma compra já está nela (mesma data, descrição, valor e parcela): repetir a chamada não duplica. Sem categoria_id, a compra passa pelas regras. Parcela como está na fatura; a futura não se cria. Devolve o que ainda falta detalhar. Só com o ok do Paulo.",
+      inputSchema: {
+        id: z.string().uuid().describe("id do cartão manual"),
+        mes: mes.describe("AAAA-MM do vencimento da fatura"),
+        compras: z.array(z.object({
+          data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("AAAA-MM-DD, a da compra"),
+          descricao: z.string().trim().min(1).max(200).describe("como está na fatura"),
+          valor: z.number().refine((v) => v !== 0).describe("em reais; compra negativa, estorno positivo"),
+          categoria_id: categoriaId.nullable().optional(),
+          parcela: z.number().int().min(1).max(600).optional(),
+          total_parcelas: z.number().int().min(1).max(600).optional(),
+        })).min(1).max(300),
+      },
+      annotations: ESCRITA,
+    },
+    (a) =>
+      tentar(async () => {
+        const compras = a.compras.map((c) => ({ ...c, valor: Math.round(c.valor * 100) }));
+        const f = await chamar<FaturaManual & { gravadas: number }>("POST", `/api/contas/manuais/${a.id}/faturas/${a.mes}/compras`, { compras });
+        return { gravadas: f.gravadas, mes: f.mes, valor_da_fatura: reais(f.valor), nao_detalhado: reais(f.resto) };
       }),
   );
 

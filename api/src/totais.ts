@@ -133,7 +133,7 @@ export function listarRecorrentes(pessoa: string, hoje: string) {
   const gastos = db.prepare(
     `SELECT l.id, l.conta_id, ct.tipo IS 'CREDIT' AS cartao, l.data, l.descricao, l.descricao_original, l.status, -l.valor_centavos AS valor,
             cat.nome AS categoria, cat.cor, COALESCE(ct.apelido, ct.nome) AS conta
-     ${BASE_RESUMO} AND l.valor_centavos < 0 AND COALESCE(l.total_parcelas, 0) <= 1 ORDER BY l.data`,
+     ${BASE_RESUMO} AND l.valor_centavos < 0 AND COALESCE(l.total_parcelas, 0) <= 1 AND l.id NOT LIKE 'resto-%' ORDER BY l.data`, // o resto da fatura manual viraria cobrança mensal falsa
   ).all("0000-01-01", "9999-12-31", pessoa) as unknown as Gasto[]; // o detector separa o que é futuro
   const decisoes = db.prepare("SELECT chave, valor_centavos AS valor, status, proposta, decidido_em FROM recorrencias").all() as unknown as Decisao[];
   return detectarRecorrentes(gastos, hoje, decisoes, ultimoDiaComDado(hoje, pessoa));

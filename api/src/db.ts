@@ -322,6 +322,16 @@ export const MIGRACOES: string[] = [
   ALTER TABLE lancamentos ADD COLUMN fatura_mes TEXT;       -- AAAA-MM (mês do vencimento): só lançamento de cartão manual
   ALTER TABLE lancamentos ADD COLUMN paga_conta_id TEXT;    -- marca avulsa: paga a fatura deste cartão manual (sem FK: apagar o cartão limpa à mão)
   `,
+  // valor da fatura do cartão manual, por mês do vencimento: o resto não detalhado é um lançamento mantido pelo app, nesta categoria
+  `
+  CREATE TABLE faturas_manuais (
+    conta_id       TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
+    mes            TEXT NOT NULL,                                 -- AAAA-MM do vencimento
+    valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),  -- sem valor = sem linha
+    PRIMARY KEY (conta_id, mes)
+  );
+  INSERT OR IGNORE INTO categorias (nome, grupo, cor) VALUES ('Cartões não conectados','financeiro','#a29bfe');
+  `,
 ];
 
 const COPIAS = 14; // de cada tipo

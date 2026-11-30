@@ -8,7 +8,7 @@ import { db } from "./db.js";
 import { menosDias, previstas, type Prevista } from "./faltas.js";
 import { chaveDe, deveCobrar, nomeDe, type Recorrente } from "./recorrentes.js";
 import { diasDoMes, somarMes } from "./ritmo.js";
-import { BASE_RESUMO, fimDoMes, historicoPF, listarRecorrentes, reguaDoMes, somar, totaisDoMes, ultimoDiaComDado } from "./totais.js";
+import { BASE_RESUMO, fimDoMes, historicoPF, LANCAMENTOS, SOMA, listarRecorrentes, reguaDoMes, somar, totaisDoMes, ultimoDiaComDado } from "./totais.js";
 import type {
   CandidatoAPagamento, CandidatosAPagamento, Compromisso, CompromissoCadastrado, CompromissoFatura, CompromissoManual, CompromissoRecorrente, Compromissos, CompromissosDoAno,
   LinhaDoAno,
@@ -208,7 +208,7 @@ export function faturasDoCartao(
     const outras = { valor: -somar(resto.map((l) => l.valor)), qtd: resto.length };
     const comprometido = somar(recorrentesDela.map((r) => r.valor)) + somar(parcelas.map((p) => p.valor)) + outras.valor;
 
-    const linha = { tipo: "fatura" as const, nome: cartao.nome, conta_id: cartao.id, dia: c.vencimento, fechamento: c.fechamento, pago, pago_em, comprometido,
+    const linha = { tipo: "fatura" as const, manual: false, nome: cartao.nome, conta_id: cartao.id, dia: c.vencimento, fechamento: c.fechamento, pago, pago_em, comprometido,
       recorrentes: recorrentesDela, parcelas, outras, estimada: false, sem_fatura: c.fatura?.total == null, foi_para: null };
     const vencida = c.vencimento < dadosAte;
     const total = c.fatura?.total ?? null;
@@ -230,6 +230,64 @@ export function faturasDoCartao(
     if (valor <= 0) return []; // nada no ciclo e nada para comparar: não há o que estimar
     return [{ ...linha, estimada: true, valor, situacao: vencida ? "atrasada" : "a_pagar" }];
   });
+}
+
+interface CartaoManual {
+  id: string; nome: string; dia_vencimento: number; dia_fechamento: number | null; comeca_em: string; texto_pagamento: string | null;
+}
+interface PagamentoManual { id: string; data: string; valor: number; nome: string; paga_conta_id: string | null; dono?: string | null }
+
+/**
+ * De qual cartão manual é cada pagamento: a marca avulsa manda; senão o texto contido (do "começa em" em diante), o mais longo primeiro e,
+ * no empate, sempre o mesmo dono (o menor id). Um pagamento paga uma fatura só, como nas contas à mão.
+ */
+export const donoDoPagamento = (p: PagamentoManual, cartoes: CartaoManual[]) =>
+  p.paga_conta_id ??
+  cartoes
+    .filter((k) => !!k.texto_pagamento && p.data >= `${k.comeca_em}-01` && p.nome.includes(k.texto_pagamento))
+    .sort((a, b) => b.texto_pagamento!.length - a.texto_pagamento!.length || a.id.localeCompare(b.id))[0]?.id ?? null;
+interface LancadoNoManual { valor: number; fatura_mes: string; descricao: string; parcela: number | null; total_parcelas: number | null }
+
+/** O dia `dia` em `mes`; 31 vira o último dia. */
+const noDia = (mes: string, dia: number) => `${mes}-${String(Math.min(dia, diasDoMes(mes))).padStart(2, "0")}`;
+
+/** Fechamento da fatura que vence em `mes`: no mês dela se o fechamento vem antes do vencimento, senão no anterior; sem o dia, 10 dias antes. */
+const fechamentoManual = (k: CartaoManual, mes: string) => {
+  const vence = noDia(mes, k.dia_vencimento);
+  if (k.dia_fechamento === null) return menosDias(vence, DIAS_ATE_O_VENCIMENTO);
+  return noDia(k.dia_vencimento > k.dia_fechamento ? mes : somarMes(mes, -1), k.dia_fechamento);
+};
+
+/**
+ * A fatura do cartão manual que vence no mês (lote 8). Valor = o digitado; sem ele, a média das 3 últimas com valor (ou o já lançado, o
+ * maior), só do mês atual em diante e só para ver; no mês que passou, zero (a linha fica para o valor ser digitado). Pago = os pagamentos vinculados (pelo texto, do "começa em" em diante, ou pela marca
+ * avulsa) do fechamento dela ao da seguinte, como nas faturas do banco. Antes do "começa em" não há fatura: o pagamento ainda era gasto.
+ */
+export function faturaManual(
+  k: CartaoManual, valores: Map<string, number>, lancados: LancadoNoManual[], pagamentos: PagamentoManual[], mes: string, hoje: string, dadosAte: string,
+): CompromissoFatura[] {
+  if (mes < k.comeca_em) return [];
+  const mesAtual = hoje.slice(0, 7);
+  const vencimento = noDia(mes, k.dia_vencimento);
+  const de = fechamentoManual(k, mes), ate = fechamentoManual(k, somarMes(mes, 1));
+  const pagos = pagamentos.filter((p) => p.dono === k.id && p.data > de && p.data <= ate && p.data <= hoje);
+  const pago = somar(pagos.map((p) => p.valor)), pago_em = pagos.at(-1)?.data ?? null;
+  const dela = lancados.filter((l) => l.fatura_mes === mes);
+  const parcelas = dela.filter((l) => (l.total_parcelas ?? 0) > 1)
+    .map((l) => ({ descricao: semParcela(l.descricao), parcela: l.parcela ?? 0, total: l.total_parcelas!, valor: -l.valor, prevista: false }));
+  const resto = dela.filter((l) => (l.total_parcelas ?? 0) <= 1);
+  const outras = { valor: -somar(resto.map((l) => l.valor)), qtd: resto.length };
+  const comprometido = somar(parcelas.map((p) => p.valor)) + outras.valor;
+  const linha = { tipo: "fatura" as const, manual: true, nome: k.nome, conta_id: k.id, dia: vencimento, fechamento: de, pago, pago_em, comprometido,
+    recorrentes: [], parcelas, outras, estimada: false, sem_fatura: false, foi_para: null };
+  const vencida = vencimento < dadosAte;
+  const valor = valores.get(mes);
+  if (valor !== undefined) return [{ ...linha, valor, situacao: pago >= valor - RUIDO ? "paga" : vencida ? "atrasada" : "a_pagar" }];
+  if (pago > 0) return [{ ...linha, valor: pago, sem_fatura: true, situacao: "paga" }];
+  // sem valor a linha fica (é nela que se digita), vazia; do mês atual em diante com a estimada, que nunca vira resto
+  const ultimas = [...valores].filter(([m]) => m < mes).sort(([a], [b]) => a.localeCompare(b)).slice(-3).map(([, v]) => v);
+  const estimada = mes < mesAtual ? 0 : Math.max(ultimas.length ? Math.round(somar(ultimas) / ultimas.length) : 0, comprometido);
+  return [{ ...linha, estimada: estimada > 0, sem_fatura: true, valor: estimada, situacao: vencida && estimada > 0 ? "atrasada" : "a_pagar" }];
 }
 
 export const lerCadastros = () =>
@@ -291,11 +349,34 @@ export function compromissosDoMes(mes: string, hoje: string, recorrentes = lista
      WHERE ct.tipo = 'CREDIT' AND ct.pessoa = 'PF' AND ct.oculta = 0 AND l.status IS NOT 'REMOVIDO' ORDER BY l.data`,
   ).all() as unknown as (LancadoNoCartao & { conta_id: string })[]; // ignorado entra: continua na fatura
   const futuras = previstas(hoje);
+  const manuais = db.prepare(
+    `SELECT id, COALESCE(apelido, nome) AS nome, dia_vencimento, dia_fechamento, comeca_em, texto_pagamento FROM contas
+     WHERE item_id IS NULL AND tipo = 'CREDIT' AND pessoa = 'PF' AND oculta = 0 AND dia_vencimento IS NOT NULL`,
+  ).all() as unknown as CartaoManual[];
+  const valoresManuais = db.prepare("SELECT conta_id, mes, valor_centavos AS valor FROM faturas_manuais").all() as { conta_id: string; mes: string; valor: number }[];
+  const lancadosManuais = manuais.length ? db.prepare(
+    `SELECT conta_id, valor_centavos AS valor, fatura_mes, COALESCE(descricao, descricao_original, '') AS descricao, parcela, total_parcelas
+     FROM lancamentos WHERE fatura_mes IS NOT NULL AND status IS NOT 'REMOVIDO' AND id NOT LIKE 'resto-%'`,
+  ).all() as unknown as (LancadoNoManual & { conta_id: string })[] : [];
+  // o pagamento vinculado já é Pagamento de fatura (categorizar.ts); aqui só se acha de qual cartão
+  const pagamentosManuais = manuais.length ? (db.prepare(
+    `SELECT l.id, l.data, -l.valor_centavos AS valor, l.descricao_original, l.paga_conta_id
+     ${LANCAMENTOS} WHERE cat.nome = 'Pagamento de fatura' AND ct.item_id IS NOT NULL AND ct.tipo IS NOT 'CREDIT' AND l.valor_centavos < 0 AND ${SOMA}
+     ORDER BY l.data, l.id`,
+  ).all() as unknown as (Omit<PagamentoManual, "nome"> & { descricao_original: string | null })[])
+    .map(({ descricao_original, ...p }) => ({ ...p, nome: normalizarTexto(descricao_original ?? "") })) : [];
+  // a de todos os cartões manuais, oculto e PJ também: o pagamento de um deles não pode ir parar em outro
+  const todosManuais = manuais.length ? db.prepare(
+    "SELECT id, dia_vencimento, dia_fechamento, comeca_em, texto_pagamento FROM contas WHERE item_id IS NULL AND tipo = 'CREDIT' AND comeca_em IS NOT NULL",
+  ).all() as unknown as CartaoManual[] : [];
+  for (const p of pagamentosManuais as PagamentoManual[]) p.dono = donoDoPagamento(p, todosManuais);
   const linhas: Compromisso[] = [
     ...linhasDeManuais(cadastros, donos, marcas, mes, dadosAte),
     ...linhasDeRecorrentes(recorrentes, mes, hoje, dadosAte, pegos),
     ...cartoes.flatMap((c) => faturasDoCartao(c, faturas.filter((f) => f.conta_id === c.id), lancados.filter((l) => l.conta_id === c.id),
       futuras.filter((p) => p.conta_id === c.id), recorrentes, mes, hoje, dadosAte)),
+    ...manuais.flatMap((k) => faturaManual(k, new Map(valoresManuais.filter((v) => v.conta_id === k.id).map((v) => [v.mes, v.valor])),
+      lancadosManuais.filter((l) => l.conta_id === k.id), pagamentosManuais, mes, hoje, dadosAte)),
   ];
   const resolvida = (l: Compromisso) => l.situacao === "paga" || l.situacao === "nao_paga";
   linhas.sort((a, b) => Number(resolvida(a)) - Number(resolvida(b)) || a.dia.localeCompare(b.dia) || a.nome.localeCompare(b.nome));

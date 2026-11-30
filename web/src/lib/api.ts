@@ -1,6 +1,6 @@
 // Chamadas da API local. Valores sempre em centavos (saída negativa).
 // O formato das respostas é o da própria API (api/src/tipos.ts): campo renomeado lá vira erro de tipo aqui.
-import type { Analises, ApagarContaManual, Bem, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Lancamento, LancamentoEditado } from "../../../api/src/tipos";
+import type { Analises, ApagarContaManual, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Lancamento, LancamentoEditado } from "../../../api/src/tipos";
 import type { ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio, Posicao, PreviaRegra, Recorrente, Regra, RegraCriada } from "../../../api/src/tipos";
 import type { ResultadoSync, Resumo, Ritmo, Sentido, Sincronizacao, TotaisLancamentos } from "../../../api/src/tipos";
 export type * from "../../../api/src/tipos";
@@ -101,6 +101,7 @@ export const api = {
   editarContaManual: (id: string, d: EdicaoContaManual) => req<ContaLinha>("PATCH", `/api/contas/manuais/${id}`, d),
   oQueApagarConta: (id: string) => req<ApagarContaManual>("GET", `/api/contas/manuais/${id}/apagar`),
   apagarContaManual: (id: string, v: ApagarContaManual) => req<Ok>("DELETE", `/api/contas/manuais/${id}${qs({ lancamentos: v.lancamentos, total: v.total })}`),
+  definirFaturaManual: (id: string, mes: string, valor: number) => req<FaturaManual>("PUT", `/api/contas/manuais/${id}/faturas/${mes}`, { valor }),
   candidatosDoCartao: (id: string) => req<CandidatosDoCartao>("GET", `/api/contas/manuais/${id}/candidatos`),
 
   meses: () => req<string[]>("GET", "/api/meses"),

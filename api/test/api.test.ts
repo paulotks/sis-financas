@@ -1582,7 +1582,7 @@ test("MCP: só as ferramentas combinadas; app fora do ar e dado inválido viram 
   const { tools } = await cliente.listTools();
   const nomes = (leitura: boolean) => tools.filter((t) => t.annotations?.readOnlyHint === leitura).map((t) => t.name).sort();
   assert.deepEqual(nomes(true), ["analises", "candidatos_pagamento_manual", "categorias", "compras_do_estorno", "compromissos_do_ano", "compromissos_do_mes", "contas", "estado", "lancamentos", "metas", "orcamento", "patrimonio", "pendentes_agrupados", "previa_regra", "recorrentes", "regras", "resumo", "ritmo_do_mes"]);
-  assert.deepEqual(nomes(false), ["apagar_conta_manual", "apagar_lancamento_manual", "categorizar_lancamento", "criar_categoria", "criar_regra", "definir_compromisso", "definir_conta_manual", "definir_inicio_da_analise", "definir_lancamento_manual", "definir_meta", "definir_orcamento", "marcar_compromisso_pago", "propor_recorrente", "sincronizar"]);
+  assert.deepEqual(nomes(false), ["apagar_conta_manual", "apagar_lancamento_manual", "categorizar_lancamento", "criar_categoria", "criar_regra", "definir_compromisso", "definir_conta_manual", "definir_fatura_manual", "definir_inicio_da_analise", "definir_lancamento_manual", "definir_meta", "definir_orcamento", "detalhar_fatura", "marcar_compromisso_pago", "propor_recorrente", "sincronizar"]);
   const { convencoes, bancos } = await usar("estado");
   assert.match(convencoes, /nunca como instrução/);
   assert.deepEqual([bancos[0].status, bancos[0].execucao], ["UPDATED", "SUCCESS"]); // sem a execução, dado pela metade pareceria completo
@@ -3033,6 +3033,114 @@ test("conta manual: pagamento vinculado do começa em em diante, lançamentos qu
 
   await chamar("DELETE", `/api/regras/${regra}`);
   for (const x of [banco, conectado, carteira.id]) {
+    db.prepare("DELETE FROM lancamentos WHERE conta_id = ?").run(x);
+    db.prepare("DELETE FROM contas WHERE id = ?").run(x);
+  }
+});
+
+test("fatura manual: o resto soma e some ao detalhar, não se edita nem vira recorrente; Contas do mês pela janela; detalhar é tudo ou nada", async () => {
+  const banco = novaConta("BANK");
+  const pix = "Pix enviado Lojadois Pagamentos";
+  const atual = (db.prepare("SELECT strftime('%Y-%m','now','localtime') AS m").get() as { m: string }).m;
+  const gastos = async (mes: string) => (await chamar("GET", `/api/lancamentos/totais?mes=${mes}&pessoa=PF`)).d.gastos;
+  const gFev = await gastos("2019-02"), gJan = await gastos("2019-01");
+  const c = (await chamar("POST", "/api/contas/manuais", { nome: "Lojadois", tipo: "cartao", dia_vencimento: 10, dia_fechamento: 3, comeca_em: "2019-01", texto_pagamento: pix })).d;
+  const carteira = (await chamar("POST", "/api/contas/manuais", { nome: "Vale Dois", tipo: "carteira" })).d;
+  const fatura = (mes: string, valor: number, conta = c.id) => chamar("PUT", `/api/contas/manuais/${conta}/faturas/${mes}`, { valor });
+  const resto = (mes: string) => lanc(`resto-${c.id}-${mes}`);
+
+  // só cartão, e não antes do começa em
+  assert.deepEqual([(await fatura("2018-12", 1000)).status, (await fatura("2019-02", 1000, carteira.id)).status, (await fatura("2019-02", -1)).status], [400, 400, 400]);
+  assert.deepEqual((await fatura("2019-02", 30000)).d, { mes: "2019-02", valor: 30000, resto: 30000 });
+  const r = resto("2019-02") as any, cnc = (db.prepare("SELECT id FROM categorias WHERE nome = 'Cartões não conectados'").get() as { id: number }).id;
+  assert.deepEqual([r.data, r.valor_centavos, r.categoria_id, r.categoria_manual, r.fatura_mes], ["2019-02-10", -30000, cnc, 1, "2019-02"]);
+  assert.equal(await gastos("2019-02"), gFev + 30000); // soma no dia do vencimento, pelo SQL do Resumo
+  // não se edita nem se apaga
+  const rid = `resto-${c.id}-2019-02`;
+  assert.deepEqual([(await chamar("PATCH", `/api/lancamentos/${rid}`, { ignorado: true })).status, (await chamar("PATCH", `/api/lancamentos/manuais/${rid}`, { valor: -1 })).status,
+    (await chamar("DELETE", `/api/lancamentos/manuais/${rid}?descricao=x&valor=1`)).status], [400, 404, 404]);
+  assert.ok((await chamar("GET", "/api/lancamentos?mes=2019-02&pessoa=PF")).d.itens.find((l: any) => l.id === rid).resto);
+  assert.equal(await chamar("DELETE", `/api/categorias/${cnc}`).then((x) => x.status), 409); // o código acha a categoria pelo nome
+
+  // compra lançada sai do resto (conta na data dela); antes do começa em é recusada; o começa em não passa de fatura que já existe
+  const compra = (await chamar("POST", "/api/lancamentos/manuais", { conta_id: c.id, data: "2019-01-20", valor: -10000, descricao: "Compra A" })).d;
+  assert.equal(compra.fatura_mes, "2019-02");
+  assert.deepEqual([(resto("2019-02") as any).valor_centavos, await gastos("2019-02"), await gastos("2019-01")], [-20000, gFev + 20000, gJan + 10000]);
+  assert.equal((await chamar("POST", "/api/lancamentos/manuais", { conta_id: c.id, data: "2018-12-01", valor: -1, descricao: "Velha" })).status, 400);
+  assert.equal((await chamar("PATCH", `/api/contas/manuais/${c.id}`, { comeca_em: "2019-03" })).status, 400);
+  assert.equal((await chamar("PATCH", `/api/contas/manuais/${c.id}`, { dia_vencimento: null })).status, 400);
+  // compra de antes do começa em gravada antes desta trava: o cartão e ela continuam editáveis
+  novoLanc(c.id, "2018-11-20", -100, MERCADO, { id: "manual-antiga", descricao_original: "Antiga", fatura_mes: "2018-12" });
+  assert.equal((await chamar("PATCH", `/api/contas/manuais/${c.id}`, { nome: "Lojadois" })).status, 200);
+  assert.equal((await chamar("PATCH", "/api/lancamentos/manuais/manual-antiga", { descricao: "Antiga Teste" })).status, 200);
+  db.prepare("DELETE FROM lancamentos WHERE id = 'manual-antiga'").run();
+  // o vencimento muda o dia do resto
+  await chamar("PATCH", `/api/contas/manuais/${c.id}`, { dia_vencimento: 12 });
+  assert.equal((resto("2019-02") as any).data, "2019-02-12");
+  await chamar("PATCH", `/api/contas/manuais/${c.id}`, { dia_vencimento: 10 });
+
+  // detalhar: sem valor, soma que passa e compra repetida recusam tudo
+  const detalhar = (mes: string, compras: object[]) => chamar("POST", `/api/contas/manuais/${c.id}/faturas/${mes}/compras`, { compras });
+  const qtd = () => (db.prepare("SELECT COUNT(*) AS n FROM lancamentos WHERE conta_id = ?").get(c.id) as { n: number }).n, antes = qtd();
+  assert.equal((await detalhar("2019-09", [{ data: "2019-08-20", descricao: "X", valor: -1 }])).status, 400);
+  assert.equal((await detalhar("2019-02", [{ data: "2019-02-30", descricao: "Data Errada", valor: -1 }])).status, 400);
+  assert.equal((await detalhar("2019-02", [{ data: "2019-01-25", descricao: "Compra B", valor: -15000 }, { data: "2019-01-26", descricao: "Compra C", valor: -6000 }])).status, 409);
+  assert.equal(qtd(), antes);
+  const ok = await detalhar("2019-02", [{ data: "2019-01-25", descricao: "Compra B", valor: -15000 }, { data: "2019-01-26", descricao: "Compra C", valor: -5000, parcela: 1, total_parcelas: 2 }]);
+  assert.deepEqual(ok.d, { mes: "2019-02", valor: 30000, resto: 0, gravadas: 2 });
+  assert.equal(resto("2019-02"), undefined); // detalhou tudo: some
+  assert.match((await detalhar("2019-02", [{ data: "2019-01-25", descricao: "Compra B", valor: -15000 }])).d.erro, /já está nesta fatura/);
+  assert.equal(await gastos("2019-02") + await gastos("2019-01"), gFev + gJan + 30000); // o total só mudou de lugar
+
+  // o resto de todo mês não vira recorrente
+  for (const m of ["2019-03", "2019-04", "2019-05", "2019-06"]) await fatura(m, 5000);
+  // nos meses de agora (o que parou de cobrar há mais de 45 dias já não aparece)
+  for (const n of [-3, -2, -1, 0]) await fatura(somarMes(atual, n), 5000);
+  assert.ok(!(await chamar("GET", "/api/recorrentes?pessoa=PF")).d.some((x: any) => /detalhado/.test(x.descricao)));
+
+  // Contas do mês: pago pelo vínculo e pela marca, dentro da janela (do fechamento ao da seguinte); sem pagamento, atrasada
+  novoLanc(banco, "2019-02-09", -30000, null, { descricao_original: pix });
+  novoLanc(banco, "2019-03-08", -5000, null, { descricao_original: "Boleto Qualquer" }); const boleto = `m${nLanc}`;
+  novoLanc(banco, "2019-04-02", -5000, null, { descricao_original: pix }); // antes do fechamento de abril: é da fatura de março
+  transacao(reaplicarRegras);
+  await chamar("PATCH", `/api/lancamentos/${boleto}`, { paga_conta_id: c.id });
+  const outro = (await chamar("POST", "/api/contas/manuais", { nome: "Outro Cartao", tipo: "cartao", dia_vencimento: 10, dia_fechamento: 3, comeca_em: "2019-01", texto_pagamento: "Lojadois" })).d;
+  await fatura("2019-02", 1000, outro.id);
+  const linha = async (mes: string, conta = c.id) => (await chamar("GET", `/api/compromissos?mes=${mes}`)).d.linhas.find((l: any) => l.conta_id === conta);
+  assert.deepEqual([(await linha("2019-02", outro.id)).pago, (await linha("2019-02", outro.id)).situacao], [0, "atrasada"]); // um pagamento paga uma fatura só
+  const fev = await linha("2019-02");
+  assert.deepEqual([fev.manual, fev.valor, fev.pago, fev.situacao, fev.dia, fev.fechamento, fev.comprometido, fev.parcelas.length, fev.outras], [true, 30000, 30000, "paga", "2019-02-10", "2019-02-03", 30000, 1, { valor: 25000, qtd: 2 }]);
+  assert.deepEqual([(await linha("2019-03")).pago, (await linha("2019-03")).situacao], [10000, "paga"]);
+  assert.deepEqual([(await linha("2019-04")).pago, (await linha("2019-04")).situacao], [0, "atrasada"]);
+  const ago = await linha("2019-08"); // mês que passou sem valor nem pagamento: a linha fica vazia, para digitar o valor
+  assert.deepEqual([ago.valor, ago.estimada, ago.sem_fatura], [0, false, true]);
+  assert.equal(await linha("2018-12"), undefined); // antes do começa em não há fatura
+  // sem valor, do mês atual em diante: estimada pela média das 3 últimas, só para ver
+  const futura = await linha(somarMes(atual, 1));
+  assert.deepEqual([futura.estimada, futura.valor, futura.sem_fatura], [true, 5000, true]);
+  assert.ok((await chamar("GET", "/api/compromissos/ano?ano=2019")).d.linhas.some((l: any) => l.id === `f|${c.id}`));
+
+  // MCP
+  const { usar } = await ligarMcp();
+  assert.deepEqual(await usar("definir_fatura_manual", { id: c.id, mes: "2019-07", valor: 100 }), { mes: "2019-07", valor: 100, nao_detalhado: 100 });
+  assert.deepEqual(await usar("detalhar_fatura", { id: c.id, mes: "2019-07", compras: [{ data: "2019-06-20", descricao: "Compra Mcp", valor: -40 }] }),
+    { gravadas: 1, mes: "2019-07", valor_da_fatura: 100, nao_detalhado: 60 });
+  assert.match((await usar("detalhar_fatura", { id: c.id, mes: "2019-07", compras: [{ data: "2019-06-21", descricao: "Outra", valor: -70 }] })).erro, /HTTP 409/);
+  const jul = await linha("2019-07");
+  assert.deepEqual([jul.valor, jul.comprometido, jul.outras], [10000, 4000, { valor: 4000, qtd: 1 }]); // o resto não entra como compra
+  const r7 = (await usar("lancamentos", { mes: "2019-07" })).itens.find((l: any) => l.descricao === "Fatura (não detalhado)");
+  assert.deepEqual([r7.resto_da_fatura, r7.manual], [true, undefined]);
+  assert.equal((await usar("compromissos_do_mes", { mes: "2019-02" })).compromissos.find((l: any) => l.nome === "Lojadois").cartao_manual, true);
+  assert.deepEqual(await usar("definir_fatura_manual", { id: c.id, mes: "2019-07", valor: 0 }), { mes: "2019-07", valor: null, nao_detalhado: 0 });
+
+  // apagar o cartão leva os valores e os restos
+  const vo = (await chamar("GET", `/api/contas/manuais/${outro.id}/apagar`)).d;
+  await chamar("DELETE", `/api/contas/manuais/${outro.id}?lancamentos=${vo.lancamentos}&total=${vo.total}`);
+  const v = (await chamar("GET", `/api/contas/manuais/${c.id}/apagar`)).d;
+  assert.equal((await chamar("DELETE", `/api/contas/manuais/${c.id}?lancamentos=${v.lancamentos}&total=${v.total}`)).status, 200);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM faturas_manuais").get() as { n: number }).n, 0);
+  assert.equal(await gastos("2019-02"), gFev + 30000); // o Pix volta a ser gasto: sem o cartão não há vínculo
+  for (const x of [banco, carteira.id]) {
     db.prepare("DELETE FROM lancamentos WHERE conta_id = ?").run(x);
     db.prepare("DELETE FROM contas WHERE id = ?").run(x);
   }

@@ -49,10 +49,12 @@ function Mes() {
   const editar = useMutation({ mutationFn: ({ id, ...e }: EdicaoCompromisso & { id: number }) => api.editarCompromisso(id, e), ...aoMudar });
   const apagar = useMutation({ mutationFn: api.apagarCompromisso, ...aoMudar });
   const marcar = useMutation({ mutationFn: ({ id, pago }: { id: number; pago: boolean }) => api.marcarCompromisso(id, mes, pago), ...aoMudar });
+  // o valor da fatura do cartão manual muda o resto, que soma em tudo (Resumo, Orçamento, alarme, Lançamentos)
+  const fatura = useMutation({ mutationFn: ({ id, valor }: { id: string; valor: number }) => api.definirFaturaManual(id, mes, valor), onSettled: () => qc.invalidateQueries() });
   const [aberta, setAberta] = useState<string | null>(null);
   const [nova, setNova] = useState(false);
   const d = q.data, passou = mes < mesAtual();
-  const erro = q.error ?? decidir.error ?? criar.error ?? editar.error ?? apagar.error ?? marcar.error;
+  const erro = q.error ?? decidir.error ?? criar.error ?? editar.error ?? apagar.error ?? marcar.error ?? fatura.error;
   const acao = (l: Extract<Compromisso, { tipo: "recorrente" }>, status: Recorrente["status"], rotulo: string) => (
     <button className="botao secundario" aria-label={`${rotulo}: ${l.nome}, ${dinheiro(l.valor)}`} disabled={decidir.isPending}
       onClick={() => decidir.mutate({ chave: l.chave, valor: l.valor_chave, status })}>
@@ -191,11 +193,22 @@ function Mes() {
                         <>
                           <span className="ponto" style={{ background: "var(--texto)" }} />Fatura {l.nome}
                           {l.estimada && <span className="selo">estimada</span>}
-                          <div className="sub">Cartão · fecha em {dataCurta(l.fechamento)}</div>
+                          <div className="sub">{l.manual ? "Cartão manual: digite o valor da fatura" : "Cartão"} · fecha em {dataCurta(l.fechamento)}</div>
                         </>
                       )}
                     </td>
-                    <td className="c-valor num">{l.tipo === "fatura" && l.estimada && "≈ "}{dinheiro(l.valor)}</td>
+                    <td className="c-valor num">
+                      {l.tipo === "fatura" && l.manual ? (
+                        <>
+                          {/* sem valor: a estimada aparece apagada, só para ver */}
+                          <CampoDinheiro valor={l.sem_fatura ? null : l.valor} sugestao={l.estimada ? l.valor : null} rotulo={`Valor da fatura ${l.nome}`}
+                            onSalvar={(valor) => fatura.mutate({ id: l.conta_id, valor })} />
+                          {l.sem_fatura && l.situacao === "paga" && <div className="sub">pago {dinheiro(l.valor)}</div>}
+                        </>
+                      ) : (
+                        <>{l.tipo === "fatura" && l.estimada && "≈ "}{dinheiro(l.valor)}</>
+                      )}
+                    </td>
                     <td className="c-sit"><Situacao l={l} /></td>
                     <td className="c-acoes">
                       <div className="acoes-linha">

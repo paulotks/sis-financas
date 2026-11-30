@@ -318,6 +318,24 @@ function Linha({ l, categorias, onSalvar, aberto, onEstorno, pagaCartao, editand
     else setDesc(l.descricao);
   };
 
+  // o resto da fatura manual: só para o rodapé bater com o Resumo; muda pelo valor da fatura em Contas do mês
+  if (l.resto)
+    return (
+      <tr className="resto" title="O que a fatura cobra e ainda não foi lançado. Some ao lançar as compras; o valor muda em Contas do mês.">
+        <td className="c-data mudo">{dataCurta(l.data)}</td>
+        <td className="c-desc">
+          {l.descricao}
+          <div className="sub">
+            <span className="so-estreito">{l.conta}</span>
+            <span className="selo">{l.fatura_mes ? `fatura ${mesCurto(l.fatura_mes)}` : "fatura"} · lance as compras para detalhar</span>
+          </div>
+        </td>
+        <td className="c-conta mudo">{l.conta}</td>
+        <td className="c-cat mudo">{l.categoria}</td>
+        <td className="c-valor num neg">{dinheiro(l.valor_centavos)}</td>
+        <td className="c-acao" />
+      </tr>
+    );
   return (
     <tr className={!l.soma ? "ignorado" : l.categoria_id === null ? "pendente" : ""}>
       <td className="c-data mudo">{dataCurta(l.data)}</td>

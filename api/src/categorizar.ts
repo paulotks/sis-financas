@@ -98,7 +98,7 @@ const MAPA_PLUGGY: [string, string][] = [
 ];
 
 /** Categorias que o código acha pelo nome: apagar ou renomear uma faria o mapa devolver "sem categoria"; mudar o grupo, os totais. */
-export const NOMES_FIXOS = new Set([...MAPA_PLUGGY, ...internosDe(null)].map(([, nome]) => nome));
+export const NOMES_FIXOS = new Set([...[...MAPA_PLUGGY, ...internosDe(null)].map(([, nome]) => nome), "Cartões não conectados"]); // a do resto da fatura manual
 
 let idsPorNome: Map<string, number> | null = null;
 function categoriaPorNome(nome: string) {

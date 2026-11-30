@@ -1,6 +1,6 @@
 # Lote 8: Lançamentos manuais
 
-> Status: **em andamento**. Voltar ao [índice](../README.md).
+> Status: **entregue**. Voltar ao [índice](../README.md).
 
 Item 84 ([backlog](../backlog.md)), em duas fatias, nesta ordem. Decidido com o Paulo em 2026-11-30 (entrevista).
 
@@ -81,12 +81,21 @@ Migração (17). **Feita** (ainda sem a fatia 2).
 
 ## Fatia 2: valor da fatura, resto e Contas do mês
 
-Migração (tabela do valor da fatura por cartão e mês).
+Migração (18). **Feita.**
 
-- Resto: de preferência uma linha de `lancamentos` mantida pelo app (id fixo por cartão e fatura), recalculada a cada gravação naquele cartão,
-  para que Resumo, Orçamento, Lançamentos e Análises a leiam sem SQL novo. Fica fora de Recorrentes e não se edita.
-- Contas do mês: linha do cartão manual, valor editável, estimada, pago pelo vínculo.
-- MCP: `definir_fatura_manual` e `detalhar_fatura`.
+- `faturas_manuais` (cartão, mês do vencimento, valor > 0; sem valor = sem linha; apagar o cartão leva junto). A migração cria "Cartões não
+  conectados" (grupo financeiro) se não existir, e ela entrou em `NOMES_FIXOS`: o resto é achado pelo nome.
+- Resto = lançamento `resto-<cartão>-<mês>`, refeito na mesma transação de cada gravação naquela fatura (valor, lançar, editar dos dois lados,
+  apagar, mudar o dia do vencimento): valor − o lançado nela (estorno abate), nunca negativo, zero apaga a linha. Edição manual travada;
+  `PATCH` de lançamento e as rotas `/manuais` recusam; `listarRecorrentes` o exclui. Em Lançamentos, linha cinza sem edição.
+- Fatura antes do "começa em" é recusada (valor, compra e mudar o "começa em" para depois de uma fatura que já existe): nesses meses o
+  pagamento ainda é gasto e contaria duas vezes. O dia do vencimento não pode ficar vazio com fatura cadastrada.
+- Contas do mês: do "começa em" em diante a linha aparece sempre (é nela que se digita o valor). Fechamento: no mês do vencimento se o dia do
+  fechamento vem antes, senão no anterior; sem o dia, 10 dias antes do vencimento. Pago = pagamentos do cartão (texto do "começa em" em diante,
+  ou a marca avulsa) do fechamento ao da seguinte. Sem valor: pago > 0 vale o pago; do mês atual em diante, a média das 3 últimas com valor
+  (ou o já lançado, o maior), estimada; no mês que passou, zero.
+- `detalhar_fatura` exige o valor da fatura antes; a compra igual que recusa é data + descrição + valor + parcela, também dentro da mesma
+  chamada. A tela não tem "detalhar": é o "Novo lançamento" com a fatura.
 
 ## Limites conhecidos
 

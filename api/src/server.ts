@@ -22,7 +22,7 @@ import {
 } from "./totais.js";
 import { carregarRegras, limparCacheCategorias, NOMES_FIXOS, previaDaRegra, PRIORIDADE_PADRAO, reaplicarRegras, regraIgual } from "./categorizar.js";
 import type {
-  Analises, ApagarContaManual, Bem, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
+  Analises, ApagarContaManual, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
   MetaLinha, Metas, Ok, Orcamento, Patrimonio, PreviaRegra, Recorrente, Regra, RegraCriada, RegraLinha, ResultadoSync, Resumo, Ritmo, Sincronizacao,
   TotaisLancamentos,
 } from "./tipos.js";
@@ -75,6 +75,9 @@ app.setErrorHandler((err: Error, _req, reply) => {
 const uuid = z.string().uuid();
 const pessoaPFPJ = z.enum(["PF", "PJ"]);
 const mesRe = /^\d{4}-(0[1-9]|1[0-2])$/;
+const dataRe = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+/** AAAA-MM-DD que existe no calendário: 30 de fevereiro ficaria fora de todo mês. */
+const dataValida = z.string().regex(dataRe).refine((d) => new Date(`${d}T12:00:00Z`).toISOString().startsWith(d), "data que não existe");
 const diaDeHoje = () => (db.prepare("SELECT date('now','localtime') AS hoje").get() as { hoje: string }).hoje;
 
 const conflito = (mensagem: string) => Object.assign(new Error(mensagem), { statusCode: 409 });
@@ -192,6 +195,15 @@ function gravarContaManual(atual: ContaLinha | undefined, d: z.infer<typeof camp
   ];
   return transacao(() => {
     const id = atual?.id ?? crypto.randomUUID();
+    if (atual && cartao) {
+      const temFatura = db.prepare("SELECT 1 FROM faturas_manuais WHERE conta_id = ?").get(id);
+      if (vals[2] === null && temFatura) throw erro400("o cartão tem valor de fatura: o dia do vencimento não pode ficar vazio");
+      const antes = d.comeca_em !== undefined && d.comeca_em > atual.comeca_em! && db.prepare(
+        `SELECT 1 FROM faturas_manuais WHERE conta_id = ? AND mes < ?
+         UNION ALL SELECT 1 FROM lancamentos WHERE conta_id = ? AND fatura_mes < ? AND id NOT LIKE 'resto-%'`,
+      ).get(id, vals[4], id, vals[4]);
+      if (antes) throw erro400("há fatura com valor ou compra antes desse mês: antes do \"começa em\" o pagamento conta como gasto e ela contaria duas vezes");
+    }
     if (atual)
       db.prepare("UPDATE contas SET nome = ?, pessoa = ?, dia_vencimento = ?, dia_fechamento = ?, comeca_em = ?, texto_pagamento = ? WHERE id = ?").run(...vals, id);
     else
@@ -199,6 +211,7 @@ function gravarContaManual(atual: ContaLinha | undefined, d: z.infer<typeof camp
         `INSERT INTO contas (tipo, subtipo, nome, pessoa, dia_vencimento, dia_fechamento, comeca_em, texto_pagamento, id, item_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       ).run(cartao ? "CREDIT" : "BANK", cartao ? "CREDIT_CARD" : "CARTEIRA", ...vals, id);
+    if (cartao) refazerRestos(id);
     reaplicarRegras();
     return contaManualOu404(id);
   });
@@ -251,6 +264,101 @@ app.get("/api/contas/manuais/:id/candidatos", async (req): Promise<CandidatosDoC
     .sort((a, b) => Number(b.parecido) - Number(a.parecido)); // estável: em cada grupo, do mais novo ao mais antigo
 });
 
+// ---------------- fatura do cartão manual (lote 8, fatia 2): valor por mês e o resto não detalhado ----------------
+
+const RESTO = "Fatura (não detalhado)";
+/**
+ * O resto é um lançamento mantido pelo app (id fixo por cartão e fatura), para Resumo, Orçamento, Lançamentos e Análises o lerem sem SQL novo:
+ * valor da fatura − o que já foi lançado nela, nunca negativo, no dia do vencimento, em "Cartões não conectados". Zero = some.
+ * Chamado na mesma transação de toda gravação que mexe na fatura. Devolve o resto em centavos (positivo).
+ */
+function refazerResto(contaId: string, mes: string) {
+  const id = `resto-${contaId}-${mes}`;
+  const { dia } = db.prepare("SELECT dia_vencimento AS dia FROM contas WHERE id = ?").get(contaId) as { dia: number | null };
+  const { valor } = (db.prepare("SELECT valor_centavos AS valor FROM faturas_manuais WHERE conta_id = ? AND mes = ?").get(contaId, mes) as { valor: number } | undefined) ?? { valor: 0 };
+  const { lancado } = db.prepare(
+    "SELECT COALESCE(SUM(valor_centavos), 0) AS lancado FROM lancamentos WHERE conta_id = ? AND fatura_mes = ? AND id <> ? AND status IS NOT 'REMOVIDO'",
+  ).get(contaId, mes, id) as { lancado: number };
+  const resto = Math.max(0, valor + lancado); // compra é negativa; estorno abate
+  if (!resto || dia === null) {
+    db.prepare("DELETE FROM lancamentos WHERE id = ?").run(id);
+    return 0;
+  }
+  const data = `${mes}-${String(Math.min(dia, diasDoMes(mes))).padStart(2, "0")}`;
+  db.prepare(
+    `INSERT INTO lancamentos (id, conta_id, data, descricao_original, descricao, valor_centavos, tipo, status, categoria_id, categoria_manual, fatura_mes)
+     VALUES (?, ?, ?, ?, ?, ?, 'DEBIT', 'POSTED', (SELECT id FROM categorias WHERE nome = 'Cartões não conectados'), 1, ?)
+     ON CONFLICT(id) DO UPDATE SET data = excluded.data, valor_centavos = excluded.valor_centavos, categoria_id = excluded.categoria_id,
+       atualizado_em = datetime('now','localtime')`,
+  ).run(id, contaId, data, RESTO, RESTO, -resto, mes);
+  return resto;
+}
+/** Todas as faturas do cartão com valor ou com resto (o dia do vencimento mudou, ou o valor sumiu). */
+function refazerRestos(contaId: string) {
+  const meses = db.prepare(
+    "SELECT mes FROM faturas_manuais WHERE conta_id = ? UNION SELECT fatura_mes FROM lancamentos WHERE conta_id = ? AND id LIKE 'resto-%'",
+  ).all(contaId, contaId) as { mes: string }[];
+  for (const { mes } of meses) refazerResto(contaId, mes);
+}
+
+/** O cartão manual que aceita fatura nesse mês: tem vencimento e o mês não é de antes do "começa em" (o pagamento ainda é gasto ali). */
+function cartaoParaFatura(params: unknown) {
+  const { id, mes } = z.object({ id: uuid, mes: z.string().regex(mesRe) }).parse(params);
+  const k = contaManualOu404(id);
+  if (k.tipo !== "CREDIT") throw erro400("só cartão tem fatura");
+  if (k.dia_vencimento === null) throw erro400("defina antes o dia do vencimento do cartão");
+  if (mes < k.comeca_em!) throw erro400(`a fatura de ${mes} é de antes do "começa em" (${k.comeca_em}): nesses meses o pagamento conta como gasto, e ela contaria duas vezes`);
+  return { k, mes };
+}
+
+/** Valor da fatura do cartão manual num mês de vencimento; 0 tira o valor (e o resto). */
+app.put("/api/contas/manuais/:id/faturas/:mes", async (req): Promise<FaturaManual> => {
+  const { k, mes } = cartaoParaFatura(req.params);
+  const { valor } = z.object({ valor: z.number().int().min(0).max(1e11) }).parse(req.body);
+  return transacao(() => {
+    if (valor) db.prepare("INSERT INTO faturas_manuais (conta_id, mes, valor_centavos) VALUES (?,?,?) ON CONFLICT (conta_id, mes) DO UPDATE SET valor_centavos = excluded.valor_centavos").run(k.id, mes, valor);
+    else db.prepare("DELETE FROM faturas_manuais WHERE conta_id = ? AND mes = ?").run(k.id, mes);
+    return { mes, valor: valor || null, resto: refazerResto(k.id, mes) };
+  });
+});
+
+/**
+ * Detalhar a fatura numa chamada só (o MCP, a partir da fatura detalhada): tudo ou nada. Recusa sem o valor da fatura, compra igual a outra
+ * da mesma fatura (data + descrição + valor + parcela: repetir a chamada não duplica) e soma que passa do valor (compra repetida ou fatura
+ * errada). Devolve o resto.
+ */
+const compraDetalhada = z.object({
+  data: dataValida,
+  descricao: z.string().trim().min(1).max(200),
+  valor: z.number().int().min(-1e11).max(1e11).refine((v) => v !== 0, "valor zero"),
+  categoria_id: z.number().int().nullable().optional(),
+  parcela: z.number().int().min(1).max(600).nullable().optional(),
+  total_parcelas: z.number().int().min(1).max(600).nullable().optional(),
+});
+app.post("/api/contas/manuais/:id/faturas/:mes/compras", async (req): Promise<FaturaManual & { gravadas: number }> => {
+  const { k, mes } = cartaoParaFatura(req.params);
+  const { compras } = z.object({ compras: z.array(compraDetalhada).min(1).max(300) }).parse(req.body);
+  return transacao(() => {
+    const fatura = db.prepare("SELECT valor_centavos AS valor FROM faturas_manuais WHERE conta_id = ? AND mes = ?").get(k.id, mes) as { valor: number } | undefined;
+    if (!fatura) throw erro400("defina antes o valor da fatura: sem ele não dá para conferir a soma");
+    const igual = db.prepare(
+      "SELECT 1 FROM lancamentos WHERE conta_id = ? AND fatura_mes = ? AND data = ? AND descricao_original = ? AND valor_centavos = ? AND parcela IS ?",
+    );
+    for (const c of compras) {
+      if (igual.get(k.id, mes, c.data, c.descricao, c.valor, c.parcela ?? null))
+        throw conflito(`nada foi gravado: "${c.descricao}" de ${c.data} (${c.valor} centavos) já está nesta fatura`);
+      escreverLancManual(undefined, { ...c, conta_id: k.id, fatura: mes });
+    }
+    const { lancado } = db.prepare(
+      "SELECT COALESCE(SUM(valor_centavos), 0) AS lancado FROM lancamentos WHERE conta_id = ? AND fatura_mes = ? AND id NOT LIKE 'resto-%' AND status IS NOT 'REMOVIDO'",
+    ).get(k.id, mes) as { lancado: number };
+    if (-lancado > fatura.valor)
+      throw conflito(`nada foi gravado: as compras da fatura somariam ${-lancado} centavos, mais que o valor dela (${fatura.valor}). Compra repetida ou fatura errada?`);
+    reaplicarRegras();
+    return { mes, valor: fatura.valor, resto: refazerResto(k.id, mes), gravadas: compras.length };
+  });
+});
+
 /** Fatura (mês do vencimento) de uma compra no cartão manual: depois do dia do fechamento é a seguinte. Sem fechamento, o mês da compra. */
 function faturaDe(data: string, fechamento: number | null, vencimento: number | null) {
   const mes = data.slice(0, 7);
@@ -264,7 +372,7 @@ function faturaDe(data: string, fechamento: number | null, vencimento: number | 
 const SELECT_LANC = `
   SELECT l.id, l.conta_id, l.data, l.descricao, l.descricao_original, l.valor_centavos, l.tipo, l.status,
          l.categoria_id, l.categoria_manual, l.categoria_pluggy, l.comerciante, l.parcela, l.total_parcelas,
-         l.notas, l.tags, l.ignorado, l.mcc, l.fatura_mes, l.paga_conta_id, ct.item_id IS NULL AS manual,
+         l.notas, l.tags, l.ignorado, l.mcc, l.fatura_mes, l.paga_conta_id, ct.item_id IS NULL AS manual, l.id LIKE 'resto-%' AS resto,
          json_extract(l.bruto, '$.creditCardMetadata.cardNumber') AS cartao_final,
          COALESCE(json_extract(l.bruto, '$.creditCardMetadata.transactionDateTime'), json_extract(l.bruto, '$.creditCardMetadata.purchaseDate')) AS compra_utc,
          COALESCE(ct.apelido, ct.nome) AS conta, ct.tipo AS conta_tipo, ct.pessoa,
@@ -290,6 +398,7 @@ const formatarLanc = ({ compra_utc, ...r }: Record<string, unknown>): Lancamento
   estorno: !!r.estorno,
   categoria_manual: !!r.categoria_manual,
   manual: !!r.manual,
+  resto: !!r.resto,
 }) as unknown as Lancamento;
 
 /** Os filtros da tela Lançamentos: a lista e os totais dela usam o mesmo trecho. */
@@ -364,6 +473,7 @@ app.patch("/api/lancamentos/:id", async (req): Promise<LancamentoEditado> => {
     })
     .parse(req.body);
 
+  if (id.startsWith("resto-")) throw erro400("o resto da fatura não se edita: lance as compras ou mude o valor da fatura em Contas do mês");
   const sets: string[] = ["atualizado_em = datetime('now','localtime')"];
   const vals: (string | number | null)[] = [];
   if (d.descricao !== undefined) (sets.push("descricao = ?"), vals.push(d.descricao));
@@ -396,10 +506,9 @@ app.patch("/api/lancamentos/:id", async (req): Promise<LancamentoEditado> => {
 });
 
 // lançamento manual: só em conta manual, id com prefixo próprio (nunca colide com a Pluggy); edita por inteiro e se apaga
-const dataRe = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const camposLancManual = z.object({
   conta_id: uuid,
-  data: z.string().regex(dataRe).refine((d) => new Date(`${d}T12:00:00Z`).toISOString().startsWith(d), "data que não existe"),
+  data: dataValida,
   valor: z.number().int().min(-1e11).max(1e11).refine((v) => v !== 0, "valor zero"), // centavos; saída negativa
   descricao: z.string().trim().min(1).max(200),
   categoria_id: z.number().int().nullable(), // null = pelas regras
@@ -417,8 +526,11 @@ const lancManualOu404 = (params: unknown) => {
 };
 const lerLancamento = (id: string) => formatarLanc(ouNaoEncontrado(db.prepare(`${SELECT_LANC} WHERE l.id = ?`).get(id), "lançamento") as Record<string, unknown>);
 
-/** A descrição vai também para a original: é nela que regra e recorrentes casam. */
-function gravarLancManual(atual: LancManual | undefined, d: z.infer<typeof camposLancManual>): Lancamento {
+/**
+ * A descrição vai também para a original: é nela que regra e recorrentes casam. Sem transação nem reaplicar (quem chama faz): detalhar a
+ * fatura grava várias de uma vez. Refaz o resto da fatura de antes e da de agora.
+ */
+function escreverLancManual(atual: LancManual | undefined, d: z.infer<typeof camposLancManual>): string {
   if (!atual && !d.conta_id) throw erro400("faltam conta, data, valor e descrição");
   const conta = contaManualOu404(d.conta_id ?? atual!.conta_id);
   const data = d.data ?? atual?.data, valor = d.valor ?? atual?.valor_centavos, descricao = d.descricao ?? atual?.descricao_original;
@@ -432,8 +544,11 @@ function gravarLancManual(atual: LancManual | undefined, d: z.infer<typeof campo
   const manter = d.fatura === undefined && !!atual?.fatura_mes && d.data === undefined && atual.conta_id === conta.id;
   const fatura = !cartao ? null : d.fatura ? d.fatura : manter ? atual!.fatura_mes : faturaDe(data, conta.dia_fechamento, conta.dia_vencimento);
   const [categoria, manual] = d.categoria_id !== undefined ? [d.categoria_id, d.categoria_id === null ? 0 : 1] : [atual?.categoria_id ?? null, atual?.categoria_manual ?? 0];
+  const mudouFatura = !atual || fatura !== atual.fatura_mes || conta.id !== atual.conta_id;
+  if (cartao && mudouFatura && fatura! < conta.comeca_em!)
+    throw erro400(`a fatura ${fatura} é de antes do "começa em" do cartão (${conta.comeca_em}): nesses meses o pagamento conta como gasto, e a compra contaria duas vezes`);
   const vals = [conta.id, data, descricao, descricao, valor, valor < 0 ? "DEBIT" : "CREDIT", categoria, manual, parcela, total, fatura];
-  return transacao(() => {
+  {
     const id = atual?.id ?? `manual-${crypto.randomUUID()}`;
     if (atual)
       db.prepare(
@@ -445,10 +560,17 @@ function gravarLancManual(atual: LancManual | undefined, d: z.infer<typeof campo
         `INSERT INTO lancamentos (conta_id, data, descricao_original, descricao, valor_centavos, tipo, categoria_id, categoria_manual,
            parcela, total_parcelas, fatura_mes, id, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'POSTED')`,
       ).run(...vals, id);
+    if (atual?.fatura_mes) refazerResto(atual.conta_id, atual.fatura_mes);
+    if (fatura) refazerResto(conta.id, fatura);
+    return id;
+  }
+}
+const gravarLancManual = (atual: LancManual | undefined, d: z.infer<typeof camposLancManual>): Lancamento =>
+  transacao(() => {
+    const id = escreverLancManual(atual, d);
     reaplicarRegras();
     return lerLancamento(id);
   });
-}
 
 app.post("/api/lancamentos/manuais", async (req): Promise<Lancamento> => gravarLancManual(undefined, camposLancManual.parse(req.body)));
 app.get("/api/lancamentos/manuais/:id", async (req): Promise<Lancamento> => lerLancamento(lancManualOu404(req.params).id));
@@ -459,7 +581,10 @@ app.delete("/api/lancamentos/manuais/:id", async (req): Promise<Ok> => {
   const pedido = z.object({ descricao: z.string(), valor: z.coerce.number().int() }).parse(req.query);
   if (pedido.descricao !== l.descricao || pedido.valor !== l.valor_centavos)
     throw conflito(`nada foi apagado: o lançamento é "${l.descricao}" de ${l.valor_centavos} centavos`);
-  db.prepare("DELETE FROM lancamentos WHERE id = ?").run(l.id);
+  transacao(() => {
+    db.prepare("DELETE FROM lancamentos WHERE id = ?").run(l.id);
+    if (l.fatura_mes) refazerResto(l.conta_id, l.fatura_mes);
+  });
   return { ok: true };
 });
 

@@ -108,8 +108,9 @@ web/src/
 - **Recorrentes** (`recorrentes.ts`, contas em `docs/specs/lote-5.md`): detecção refeita a cada leitura, uma linha por cobrança; `recorrencias` guarda só a decisão por `chave` (descrição original sem acento, número e símbolo: **não mude `chaveDe` nem `nomeDe`**, perde ou troca de alcance as decisões) + um valor que a cobrança já teve (0 = o nome todo, decisões antigas). Ignorada = não é recorrente; cancelada = acabou (avisa se cobrar de novo). Sugestão conta no alarme. Atrasada = a próxima cobrança antes de `ultimoDiaComDado`; parada (45 dias) conta de hoje, porque é ela que tira do alarme.
 - **Dado que falta** (`faltas.ts`, regras em `docs/specs/avisos.md`): é aviso, **nunca soma** em gasto, projeção, nível ou patrimônio, e nada é gravado. Parcela prevista só em série à parte. Falta real não se esconde; exceção de banco, só por peça do adaptador (`totalDaFatura`).
 - **Contas do mês** (`compromissos.ts`, spec em `docs/specs/lote-7.md`): só PF, sem conta oculta, lente de caixa (pelo vencimento, no
-  mês em que o dinheiro sai), **nunca soma** em Resumo, Orçamento, alarme, Análises, metas ou patrimônio, e não muda categoria nem lançamento. Linha =
-  conta à mão, recorrente que sai de conta (a do cartão está na fatura; ignorada nunca) ou a fatura de um cartão. Valor da fatura = o **total do banco** (o que ele cobra, já com o
+  mês em que o dinheiro sai), **nunca soma** em Resumo, Orçamento, alarme, Análises, metas ou patrimônio, e não muda categoria nem lançamento
+  (exceção: o valor da fatura do cartão manual, digitado aqui, refaz o resto, que soma). Linha =
+  conta à mão, recorrente que sai de conta (a do cartão está na fatura; ignorada nunca) ou a fatura de um cartão (conectado ou manual). Valor da fatura = o **total do banco** (o que ele cobra, já com o
   que ficou da anterior; `totalDaFatura` é só do aviso 70); sem o total, estimada. Pago = Pagamento de fatura positivo no lado do cartão, pela
   **janela de datas** (do fechamento dela ao da seguinte), nunca pelo `fatura_id`. Atrasada = vencimento antes de `ultimoDiaComDado`. Não paga com
   a seguinte já fechada = "foi para a fatura seguinte". O dia do fechamento é do próprio ciclo, menos no banco com `fechamentoAbreOSeguinte`.
@@ -135,6 +136,9 @@ web/src/
   (a rota exige os números que a primeira mostrou). **Pagamento vinculado:** do `comeca_em` em diante, saída de conta conectada que não é
   cartão cujo `nomeDe(chaveDe(descricao_original))` contém o `texto_pagamento` de um cartão manual vira Pagamento de fatura, em `calcular`
   (`categorizar.ts`): acima das regras, abaixo da edição à mão. Não é regra. Marca avulsa = `lancamentos.paga_conta_id` + Pagamento de fatura à mão.
+  **Fatura do cartão manual:** valor em `faturas_manuais` (por mês do vencimento); o não detalhado é o lançamento `resto-<cartão>-<mês>`, mantido
+  pelo app (`refazerResto` em `server.ts`, na transação de toda gravação na fatura), em "Cartões não conectados": não se edita e fica fora de
+  Recorrentes. Nada de fatura ou compra antes do `comeca_em` (o pagamento ainda é gasto ali).
 
 ## Pluggy — o que já se sabe
 

@@ -157,13 +157,17 @@ function Recentes({ mes, pessoa, verTodos }: { mes: string; pessoa: string; verT
                 {l.descricao}
                 <small className="mudo">{l.conta}</small>
               </span>
-              <SelectCategoria
-                categorias={categorias.data ?? []}
-                valor={l.categoria_id}
-                vazio="Sem categoria"
-                cor={l.categoria_cor}
-                onChange={(categoria_id) => editar.mutate({ id: l.id, categoria_id })}
-              />
+              {l.resto ? (
+                <span className="mudo" title="Resto da fatura do cartão manual: muda pelo valor dela em Contas do mês">{l.categoria}</span>
+              ) : (
+                <SelectCategoria
+                  categorias={categorias.data ?? []}
+                  valor={l.categoria_id}
+                  vazio="Sem categoria"
+                  cor={l.categoria_cor}
+                  onChange={(categoria_id) => editar.mutate({ id: l.id, categoria_id })}
+                />
+              )}
               <span className={`num ${l.valor_centavos > 0 ? "pos" : ""}`}>{dinheiro(l.valor_centavos)}</span>
             </div>
             {oferta?.id === l.id && (

@@ -13,9 +13,7 @@ Repositório público: **sem nomes de pessoas, saldos, valores, contagens ou dat
 
 O que se sabe basta; cabe entre quaisquer outros.
 
-| # | Item | Tam. | Base | Spec | O que já se sabe |
-|---|---|---|---|---|---|
-| 84 | Lançamentos manuais (era a fase 5) | G | migração | [lote-8](specs/lote-8.md) | Para o que não vem pelo Open Finance: cartões fora dele (hoje só como orçamento na categoria "Cartões não conectados", item 9), dinheiro vivo e benefício em cartão próprio (vale-alimentação ou refeição). Decidir: onde entram, se somam nos totais, como não duplicar quando a fatura também chega por outro caminho, e o MCP. Enquanto não existe, benefício assim fica fora da renda esperada também, senão a régua sobe sem o gasto que a consome |
+Nada agora: o próximo sai de "Precisa de spec".
 
 ## 2. Precisa de spec
 

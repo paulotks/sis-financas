@@ -49,6 +49,7 @@ export interface Lancamento {
   cartao_final: string | null; // final do cartão que fez a compra (adicional ou virtual pode diferir da conta)
   compra_em: string | null; // data e hora da compra em Brasília, "AAAA-MM-DD HH:MM" (ou só a data, se o banco não mandou a hora)
   manual: boolean; // de conta manual: edita por inteiro e se apaga
+  resto: boolean; // "Fatura (não detalhado)" do cartão manual: mantido pelo app, não se edita
   fatura_mes: string | null; // AAAA-MM: fatura do cartão manual a que a compra pertence
   paga_conta_id: string | null; // marca avulsa: paga a fatura deste cartão manual
   notas: string | null;
@@ -94,6 +95,12 @@ export interface ContaLinha {
   dia_fechamento: number | null;
   comeca_em: string | null; // AAAA-MM: do mês em diante, o pagamento vinculado vira Pagamento de fatura
   texto_pagamento: string | null; // normalizado como o nome da cobrança
+}
+/** Valor da fatura do cartão manual num mês de vencimento e o resto ainda não detalhado (centavos, positivo; 0 = detalhou tudo). */
+export interface FaturaManual {
+  mes: string;
+  valor: number | null; // null = sem valor
+  resto: number;
 }
 /** O que apagar a conta manual leva junto: a segunda chamada repete estes números. */
 export interface ApagarContaManual {
@@ -295,6 +302,7 @@ export interface CompromissoRecorrente extends CompromissoBase {
 export interface CompromissoFatura extends CompromissoBase {
   tipo: "fatura";
   conta_id: string;
+  manual: boolean; // cartão fora do Open Finance: o valor é o que o Paulo digitou (lote 8)
   fechamento: string;
   estimada: boolean; // sem o total do banco: o maior entre a média das 3 últimas e o já comprometido
   sem_fatura: boolean; // o banco não mandou o total (não fechou, ou não veio): paga = pelo valor pago
