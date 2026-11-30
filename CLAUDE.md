@@ -1,7 +1,7 @@
 # CLAUDE.md — sis-financas
 
 Sistema financeiro **pessoal** do Paulo, alimentado por **Open Finance via Pluggy (Meu Pluggy)**.
-Roda só no PC dele (Windows). Repositório **público**, compartilhado com amigos: github.com/paulotks/sis-financas
+Roda num servidor dele (Docker, sempre ligado); o desenvolvimento é no PC (Windows). Repositório **público**, compartilhado com amigos: github.com/paulotks/sis-financas
 Contexto pessoal (bancos, PC, pastas, notas) fica em `CLAUDE.local.md`, fora do Git: nunca copie de lá para arquivo versionado.
 
 Responda em **português**. Explique decisões em linguagem simples, sem jargão desnecessário.
@@ -15,13 +15,15 @@ npm run typecheck  # tsc nos dois workspaces — rodar antes de todo commit
 npm test           # sincronização e API contra uma Pluggy falsa (base temporária)
 npm run build      # compila api/dist e web/dist
 npm start          # produção local: tudo em http://127.0.0.1:3333
-npm run app:parar | app:iniciar | app:reiniciar   # o app de uso diário (tarefa do Windows, inicia no logon)
 ```
 
-**O app de uso diário roda sempre**, em http://meu-financeiro.localhost (porta 80; tarefa agendada `sis-financas`, `app-windows.ps1`), usando `dist`:
-- Para usar `npm run dev` (3333/5173): `npm run app:parar` antes e `npm run app:iniciar` no fim. As portas não brigam, mas os dois gravam na mesma base. Com o app parado, o MCP (`/mcp` na porta 80) fica fora do ar.
-- `dist` é o que está em uso e `migrar()` roda a cada início na base real: **build na pasta principal só a partir do `main`**; branch com migração, só em worktree (ver Fluxo de trabalho).
-- Depois de um build: `npm run app:reiniciar`. Mudou `mcp.ts`: o `app:reiniciar` já basta (o conector relê as ferramentas).
+**O app de uso diário roda no servidor** (docker compose, serviço `financas`; onde fica e como entrar: `CLAUDE.local.md`). A **base real está lá**;
+`data/` no PC é só uma cópia para desenvolver.
+- Ler ou gravar dado real = pela API do servidor (por ssh), nunca na base do PC.
+- Publicar: commit e push no `main`, depois o deploy (como: `CLAUDE.local.md`; o servidor faz `git pull` do GitHub e reconstrói a imagem).
+  Com `api/src/db.ts` mudado, cuidado: `migrar()` roda na base real ao subir (com a cópia automática antes) e depois dela o código antigo não sobe.
+- Mudou `mcp.ts`: o deploy já basta (o conector relê as ferramentas).
+- `app-windows.ps1` e `npm run app:*` são para quem roda o app no próprio Windows (README); aqui não se usam mais.
 
 Node **22.13+** (usa `node:sqlite`, sem dependência nativa).
 
@@ -169,12 +171,12 @@ O Paulo não gostou do front antigo por **navegação** e **pouca edição na te
 
 - Antes de commitar: `npm run typecheck`, `npm test` e `npm run build` sem erro.
 - **Mudou o front? Valide no navegador com o MCP `chrome-devtools`** antes de commitar (os testes automáticos não cobrem a tela):
-  1. `npm run app:parar` e `npm run dev` (se a 5173 já estiver ocupada, o dev já roda: só use-o; o Vite recarrega sozinho). No fim, `npm run app:iniciar`.
-     **Vai mexer em `db.ts`?** O `npm run dev` é `tsx watch` sobre a base real: salvar uma migração a aplica na hora, e ela não pode mais ser editada. Trabalhe num worktree (sem `.env`), com uma cópia da base (`VACUUM INTO`) e `npm run build` + `PORT=3344 npm start`; antes do merge, backup em `data/`.
+  1. `npm run dev` (se a 5173 já estiver ocupada, o dev já roda: só use-o; o Vite recarrega sozinho). Ele usa a cópia em `data/`, não a base real.
+     **Vai mexer em `db.ts`?** O `npm run dev` é `tsx watch`: salvar uma migração a aplica na hora na cópia de `data/`. Se depois editar a migração, a cópia fica no meio do caminho: refaça a cópia a partir da cópia diária do servidor (onde fica: `CLAUDE.local.md`). O que não pode mudar é migração **já publicada**.
   2. `navigate_page` na rota alterada, `take_snapshot` e `take_screenshot` (tela cheia).
   3. `list_console_messages`: nenhum erro ou aviso novo.
   4. Estados difíceis de provocar (limite, erro, lista cheia): simule a resposta da API com `initScript` no `navigate_page` (sobrescrevendo `fetch`), sem tocar na base nem na Pluggy.
   5. Confira com `evaluate_script` o que importa (texto, botão desabilitado, links) e diga ao Paulo o que foi visto.
-  Nunca dispare ações que gravam (Sincronizar, Conectar banco, salvar) contra a base real só para testar.
+  Nunca dispare ações que gravam (Sincronizar, Conectar banco, salvar) contra a base real (a do servidor) só para testar.
 - Commits pequenos, mensagem em português.
 - Decisões e andamento ficam no Obsidian do Paulo (nota e vault em `CLAUDE.local.md`). Registre lá o que for decidido.
