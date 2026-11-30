@@ -1,5 +1,6 @@
 import { internosDe, trocasDe, type Linha, type Movimento } from "./adaptadores.js";
 import { db } from "./db.js";
+import { chaveDe, nomeDe } from "./recorrentes.js";
 import type { PreviaRegra } from "./tipos.js";
 
 /** Onde a regra vale. Sentido nulo = entrada e saída; conta nula = todas. */
@@ -149,23 +150,44 @@ export function sugerirCategoria(l: Movimento, regras: Regra[], banco: string | 
   return { categoria_id: null, regra_id: null, descricao: null };
 }
 
+/** O texto do pagamento de cada cartão manual, com o mês em que passa a valer. */
+const lerVinculos = () =>
+  db.prepare(
+    `SELECT texto_pagamento AS texto, comeca_em FROM contas
+     WHERE item_id IS NULL AND tipo = 'CREDIT' AND texto_pagamento IS NOT NULL AND comeca_em IS NOT NULL`,
+  ).all() as { texto: string; comeca_em: string }[];
+
+/**
+ * Pagamento de um cartão manual (lote 8): saída de conta conectada que não é cartão, do "começa em" em diante, cujo nome (como nas contas
+ * à mão) contém o texto do cartão. Acima das regras, abaixo da edição à mão. Não é regra: antes do "começa em" nada muda.
+ */
+const pagaCartaoManual = (l: Linha & { data: string }, vinculos: { texto: string; comeca_em: string }[]) =>
+  l.item_id !== null && l.conta_tipo !== "CREDIT" && l.valor_centavos < 0 && vinculos.some((v) =>
+    l.data >= `${v.comeca_em}-01` && nomeDe(chaveDe(l.descricao_original ?? "")).includes(v.texto));
+
 /** A categoria que cada lançamento não editado à mão teria com estas regras. Não grava: a prévia e a gravação usam este mesmo cálculo. */
 function calcular(regras: Regra[]) {
+  // conta manual não tem banco: "manual" e não nulo, senão valeriam os internos e as trocas de todos os bancos
   const linhas = db
     .prepare(
-      `SELECT l.id, l.descricao_original, l.categoria_pluggy, l.valor_centavos, l.conta_id, l.categoria_id, l.regra_id, l.categoria_manual,
-         l.ignorado, l.status, l.parcela, l.total_parcelas, ct.tipo AS conta_tipo, ct.item_id, cx.banco, ct.pessoa, ct.oculta,
+      `SELECT l.id, l.data, l.descricao_original, l.categoria_pluggy, l.valor_centavos, l.conta_id, l.categoria_id, l.regra_id, l.categoria_manual,
+         l.ignorado, l.status, l.parcela, l.total_parcelas, ct.tipo AS conta_tipo, ct.item_id,
+         CASE WHEN ct.item_id IS NULL THEN 'manual' ELSE cx.banco END AS banco, ct.pessoa, ct.oculta,
          COALESCE(json_extract(l.bruto, '$.creditCardMetadata.purchaseDate'), json_extract(l.bruto, '$.date'), l.data) AS momento
-       FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id JOIN conexoes cx ON cx.item_id = ct.item_id`,
+       FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id LEFT JOIN conexoes cx ON cx.item_id = ct.item_id`,
     )
-    .all() as unknown as Linha[];
+    .all() as unknown as (Linha & { data: string })[];
   const alvo = linhas.filter((l) => !l.categoria_manual);
-  const sugestoes = new Map(alvo.map((l) => [l.id, sugerirCategoria(l, regras, l.banco)]));
+  const vinculos = lerVinculos();
+  const pagamento = { categoria_id: categoriaPorNome("Pagamento de fatura"), regra_id: null, descricao: null };
+  const vinculados = new Set(alvo.filter((l) => pagaCartaoManual(l, vinculos)).map((l) => l.id));
+  const sugestoes = new Map(alvo.map((l) => [l.id, vinculados.has(l.id) ? pagamento : sugerirCategoria(l, regras, l.banco)]));
   // antes de comparar com o gravado, e não num passo depois: senão as pernas iriam e voltariam a cada vez, inflando a contagem
   const contexto = {
     categoriaDe: (l: Linha) => (l.categoria_manual ? l.categoria_id : sugestoes.get(l.id)!.categoria_id),
     foraDoResumo: new Set((db.prepare("SELECT id FROM categorias WHERE grupo = 'transferencia'").all() as { id: number }[]).map((c) => c.id)),
     categoriaPorNome,
+    vinculados,
   };
   const trocas = trocasDe(linhas, contexto);
   return alvo.map((l) => ({ l, ...(trocas.has(l.id) ? { categoria_id: trocas.get(l.id)!, regra_id: null } : sugestoes.get(l.id)!) }));

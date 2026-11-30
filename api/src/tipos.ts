@@ -48,6 +48,9 @@ export interface Lancamento {
   tipo_de_loja: string | null; // o nome do mcc; null = sem mcc ou código fora da tabela (mostrar o número)
   cartao_final: string | null; // final do cartão que fez a compra (adicional ou virtual pode diferir da conta)
   compra_em: string | null; // data e hora da compra em Brasília, "AAAA-MM-DD HH:MM" (ou só a data, se o banco não mandou a hora)
+  manual: boolean; // de conta manual: edita por inteiro e se apaga
+  fatura_mes: string | null; // AAAA-MM: fatura do cartão manual a que a compra pertence
+  paga_conta_id: string | null; // marca avulsa: paga a fatura deste cartão manual
   notas: string | null;
   tags: string[];
   ignorado: boolean;
@@ -69,7 +72,7 @@ export interface TotaisLancamentos {
 /** A linha da tabela `contas`. `numero` não sai no MCP. */
 export interface ContaLinha {
   id: string;
-  item_id: string;
+  item_id: string | null; // nulo = conta manual (cartão ou carteira fora do Open Finance)
   tipo: "BANK" | "CREDIT";
   subtipo: string | null;
   nome: string | null;
@@ -86,6 +89,16 @@ export interface ContaLinha {
   oculta: number;
   atualizado_em: string | null; // quando o saldo foi lido
   usa_reservas: 0 | 1 | null; // resposta de "usa cofrinho ou caixinha aqui?"; nulo = ainda não respondeu
+  // só do cartão manual
+  dia_vencimento: number | null;
+  dia_fechamento: number | null;
+  comeca_em: string | null; // AAAA-MM: do mês em diante, o pagamento vinculado vira Pagamento de fatura
+  texto_pagamento: string | null; // normalizado como o nome da cobrança
+}
+/** O que apagar a conta manual leva junto: a segunda chamada repete estes números. */
+export interface ApagarContaManual {
+  lancamentos: number;
+  total: number; // centavos, com sinal
 }
 
 /** O que o banco não mandou de um cartão. É aviso: não soma em nada. */
@@ -317,6 +330,8 @@ export interface CompromissoManual extends CompromissoBase {
   marcada: boolean; // paga pela marca à mão (nada casou)
 }
 export type Compromisso = CompromissoRecorrente | CompromissoFatura | CompromissoManual;
+/** "Buscar pagamentos" do cartão manual: saídas de conta conectada dos últimos 3 meses, as que lembram o nome do cartão primeiro. */
+export type CandidatosDoCartao = (CandidatoAPagamento & { parecido: boolean; casa: boolean })[]; // casa = o texto atual já pega
 /** Candidatos do mês para "Vincular pagamento", do valor mais próximo do esperado ao mais longe. */
 export type CandidatosAPagamento = (CandidatoAPagamento & { de: string | null })[]; // de = a outra conta à mão que já ficou com ele
 export interface Compromissos {

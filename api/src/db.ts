@@ -286,6 +286,42 @@ export const MIGRACOES: string[] = [
   UPDATE lancamentos SET mcc = json_extract(bruto, '$.creditCardMetadata.payeeMCC')
    WHERE typeof(json_extract(bruto, '$.creditCardMetadata.payeeMCC')) = 'integer';
   `,
+  // conta manual (cartão ou carteira fora do Open Finance): item_id nulo, por isso recria a tabela (o SQLite não tira NOT NULL);
+  // a sincronização só toca contas pela conexão, e a tela Conexões só lê conexoes. Os ids ficam (lancamentos, faturas, regras apontam).
+  `
+  CREATE TABLE contas_nova (
+    id                         TEXT PRIMARY KEY,
+    item_id                    TEXT REFERENCES conexoes(item_id) ON DELETE CASCADE,  -- nulo = conta manual
+    tipo                       TEXT,              -- BANK | CREDIT (a carteira manual é BANK com subtipo CARTEIRA)
+    subtipo                    TEXT,              -- CHECKING_ACCOUNT | SAVINGS_ACCOUNT | CREDIT_CARD | CARTEIRA
+    nome                       TEXT,
+    apelido                    TEXT,
+    numero                     TEXT,
+    instituicao                TEXT,
+    saldo_centavos             INTEGER,           -- nulo na manual: fica fora do patrimônio
+    moeda                      TEXT,
+    limite_centavos            INTEGER,
+    limite_disponivel_centavos INTEGER,
+    fechamento                 TEXT,
+    vencimento                 TEXT,
+    pessoa                     TEXT NOT NULL DEFAULT 'PF' CHECK (pessoa IN ('PF','PJ')),
+    oculta                     INTEGER NOT NULL DEFAULT 0,
+    atualizado_em              TEXT,
+    usa_reservas               INTEGER CHECK (usa_reservas IN (0, 1)),
+    dia_vencimento             INTEGER CHECK (dia_vencimento BETWEEN 1 AND 31),   -- só cartão manual
+    dia_fechamento             INTEGER CHECK (dia_fechamento BETWEEN 1 AND 31),
+    comeca_em                  TEXT,              -- AAAA-MM: do mês em diante o pagamento vinculado vira Pagamento de fatura
+    texto_pagamento            TEXT               -- normalizado como o nome da cobrança (nomeDe(chaveDe(...)))
+  );
+  INSERT INTO contas_nova (id, item_id, tipo, subtipo, nome, apelido, numero, instituicao, saldo_centavos, moeda, limite_centavos,
+    limite_disponivel_centavos, fechamento, vencimento, pessoa, oculta, atualizado_em, usa_reservas)
+  SELECT id, item_id, tipo, subtipo, nome, apelido, numero, instituicao, saldo_centavos, moeda, limite_centavos,
+    limite_disponivel_centavos, fechamento, vencimento, pessoa, oculta, atualizado_em, usa_reservas FROM contas;
+  DROP TABLE contas;
+  ALTER TABLE contas_nova RENAME TO contas;
+  ALTER TABLE lancamentos ADD COLUMN fatura_mes TEXT;       -- AAAA-MM (mês do vencimento): só lançamento de cartão manual
+  ALTER TABLE lancamentos ADD COLUMN paga_conta_id TEXT;    -- marca avulsa: paga a fatura deste cartão manual (sem FK: apagar o cartão limpa à mão)
+  `,
 ];
 
 const COPIAS = 14; // de cada tipo

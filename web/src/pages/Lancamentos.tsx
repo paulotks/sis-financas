@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, dataCurta, dinheiro, mesAtual, nomePluggy, porTipo, type Categoria, type Lancamento } from "../lib/api";
+import { api, dataCurta, dinheiro, hoje, lerDinheiro, mesAtual, mesCurto, nomePluggy, porTipo, type Categoria, type Conta, type EdicaoLancManual, type Lancamento } from "../lib/api";
 import ComprasDoEstorno from "../components/ComprasDoEstorno";
 import OferecerRegra from "../components/OferecerRegra";
 import SelectCategoria from "../components/SelectCategoria";
@@ -51,13 +51,35 @@ export default function Lancamentos() {
   const categorias = useQuery({ queryKey: ["categorias"], queryFn: api.categorias });
   const contas = useQuery({ queryKey: ["contas"], queryFn: api.contas });
   const grupos = porTipo((contas.data?.contas ?? []).filter((c) => c.pessoa === filtros.pessoa));
+  const manuais = (contas.data?.contas ?? []).filter((c) => c.item_id === null);
+  const cartoesManuais = manuais.filter((c) => c.tipo === "CREDIT");
+  const pagamentoDeFatura = categorias.data?.find((c) => c.nome === "Pagamento de fatura")?.id;
+  /** Saída de conta conectada (não cartão): pode ser o pagamento de um cartão manual (marca avulsa). */
+  const podePagarCartao = (l: Lancamento) => cartoesManuais.length > 0 && !l.manual && l.conta_tipo !== "CREDIT" && l.valor_centavos < 0;
+  const [marca, setMarca] = useState<Lancamento | null>(null); // acabou de virar Pagamento de fatura: de qual cartão manual?
+  const [novo, setNovo] = useState(false);
+  const [editando, setEditando] = useState<string | null>(null); // lançamento manual com o formulário aberto
+  // lançamento manual criado, editado ou apagado: tudo pode mudar (totais, regras, recorrentes)
+  const recarregar = () => qc.invalidateQueries();
+  const apagar = useMutation({
+    mutationFn: async (l: Lancamento) => {
+      if (!confirm(`Apagar “${l.descricao}” de ${dinheiro(l.valor_centavos)} em ${dataCurta(l.data)}? Não dá para desfazer.`)) return;
+      await api.apagarLancManual(l);
+      setAviso("Lançamento apagado.");
+      await recarregar();
+    },
+    onError: (e) => setAviso(`Erro ao apagar: ${e.message}`),
+  });
 
   const editar = useMutation({
     mutationFn: ({ id, d }: { id: string; d: Parameters<typeof api.editarLancamento>[1]; semRegra?: boolean }) => api.editarLancamento(id, d),
     onSuccess: ({ tambem_mudaram, ...lancamento }, { d, semRegra }) => {
       const novos = new Map([lancamento, ...tambem_mudaram].map((l) => [l.id, l]));
       qc.setQueryData<{ itens: Lancamento[]; total: number }>(chave, (old) => old && { ...old, itens: old.itens.map((l) => novos.get(l.id) ?? l) });
-      if (d.categoria_id !== undefined) setOferta(d.categoria_id && !semRegra && lancamento.descricao_original ? lancamento : null);
+      const pagouCartao = d.categoria_id !== undefined && d.categoria_id === pagamentoDeFatura && podePagarCartao(lancamento);
+      if (d.categoria_id !== undefined) setMarca(pagouCartao ? lancamento : null);
+      if (d.categoria_id !== undefined) setOferta(d.categoria_id && !semRegra && !pagouCartao && lancamento.descricao_original ? lancamento : null);
+      if (d.paga_conta_id) setAviso(`Marcado como pagamento de ${cartoesManuais.find((c) => c.id === d.paga_conta_id)?.nome ?? "cartão manual"}.`);
       if (semRegra) {
         setEstorno(null);
         setAviso(`Estorno em ${lancamento.categoria}.`);
@@ -81,7 +103,20 @@ export default function Lancamentos() {
       <header className="topo">
         <h1>Lançamentos</h1>
         {!params.get("todos") && <SeletorMes mes={mes} onChange={(m) => set("mes", m)} />}
+        {manuais.length > 0 && (
+          <button className="botao secundario" aria-expanded={novo} onClick={() => setNovo(!novo)}>{novo ? "Fechar" : "Novo lançamento"}</button>
+        )}
       </header>
+      {novo && (
+        <FormLancManual
+          contas={manuais}
+          categorias={categorias.data ?? []}
+          onPronto={(l) => {
+            setAviso(`Lançado em ${l.conta}${l.fatura_mes ? `, fatura de ${mesCurto(l.fatura_mes)}` : ""}.`);
+            recarregar();
+          }}
+        />
+      )}
 
       <div className={`filtros ${verFiltros ? "aberto" : ""}`}>
         <input
@@ -168,7 +203,42 @@ export default function Lancamentos() {
                   onSalvar={(d) => editar.mutate({ id: l.id, d })}
                   aberto={estorno === l.id}
                   onEstorno={() => setEstorno(estorno === l.id ? null : l.id)}
+                  pagaCartao={l.paga_conta_id ? (manuais.find((c) => c.id === l.paga_conta_id)?.apelido ?? manuais.find((c) => c.id === l.paga_conta_id)?.nome ?? "cartão manual") : null}
+                  editando={editando === l.id}
+                  onEditar={() => setEditando(editando === l.id ? null : l.id)}
+                  onApagar={() => apagar.mutate(l)}
                 />
+                {editando === l.id && (
+                  <tr>
+                    <td colSpan={6}>
+                      <FormLancManual
+                        l={l}
+                        contas={manuais}
+                        categorias={categorias.data ?? []}
+                        onPronto={() => {
+                          setEditando(null);
+                          setAviso("Lançamento salvo.");
+                          recarregar();
+                        }}
+                      />
+                    </td>
+                  </tr>
+                )}
+                {marca?.id === l.id && (
+                  <tr>
+                    <td colSpan={6}>
+                      <div className="oferta">
+                        <span>Pagou a fatura de um cartão manual?</span>
+                        {cartoesManuais.map((c) => (
+                          <button key={c.id} className="botao secundario" onClick={() => (setMarca(null), editar.mutate({ id: l.id, d: { paga_conta_id: c.id } }))}>
+                            {c.apelido ?? c.nome}
+                          </button>
+                        ))}
+                        <button className="link mudo" onClick={() => (setMarca(null), l.descricao_original && setOferta(l))}>Não</button>
+                      </div>
+                    </td>
+                  </tr>
+                )}
                 {estorno === l.id && (
                   <tr>
                     <td colSpan={6}>
@@ -229,12 +299,16 @@ function daCompra(l: Lancamento) {
   return [l.cartao_final && `final ${l.cartao_final}`, quando].filter(Boolean).join(" · ");
 }
 
-function Linha({ l, categorias, onSalvar, aberto, onEstorno }: {
+function Linha({ l, categorias, onSalvar, aberto, onEstorno, pagaCartao, editando, onEditar, onApagar }: {
   l: Lancamento;
   aberto: boolean;
   onEstorno: () => void;
   categorias: Categoria[];
   onSalvar: (d: { descricao?: string; categoria_id?: number | null; ignorado?: boolean }) => void;
+  pagaCartao: string | null; // marca avulsa: o nome do cartão manual que este pagamento paga
+  editando: boolean;
+  onEditar: () => void;
+  onApagar: () => void;
 }) {
   const [desc, setDesc] = useState(l.descricao);
   useEffect(() => setDesc(l.descricao), [l.descricao]);
@@ -270,6 +344,14 @@ function Linha({ l, categorias, onSalvar, aberto, onEstorno }: {
           {l.status === "PENDING" && <span className="selo">pendente no banco</span>}
           {l.status === "REMOVIDO" && <span className="selo" title="O banco não devolve mais este lançamento; não entra no resumo">removido pelo banco</span>}
           {l.estorno && <button className="link" aria-expanded={aberto} onClick={onEstorno}>De qual compra?</button>}
+          {pagaCartao && <span className="selo" title="Marcado à mão: paga a fatura deste cartão manual">paga {pagaCartao}</span>}
+          {l.manual && (
+            <>
+              <span className="selo" title="Lançado à mão, em conta fora do Open Finance">manual{l.fatura_mes && ` · fatura ${mesCurto(l.fatura_mes)}`}</span>
+              <button className="link" aria-expanded={editando} onClick={onEditar}>{editando ? "Fechar" : "Editar"}</button>
+              <button className="link mudo" onClick={onApagar}>Apagar</button>
+            </>
+          )}
         </div>
       </td>
       <td className="c-conta mudo">{l.conta}</td>
@@ -294,5 +376,76 @@ function Linha({ l, categorias, onSalvar, aberto, onEstorno }: {
         </button>
       </td>
     </tr>
+  );
+}
+
+/**
+ * Novo lançamento (sem `l`) ou edição por inteiro de um manual. Só conta manual. Sem categoria, passa pelas regras; no cartão, a fatura vazia é a
+ * sugerida pela data e pelo fechamento.
+ */
+function FormLancManual({ l, contas, categorias, onPronto }: { l?: Lancamento; contas: Conta[]; categorias: Categoria[]; onPronto: (l: Lancamento) => void }) {
+  const [contaId, setContaId] = useState(l?.conta_id ?? contas[0]?.id ?? "");
+  const [data, setData] = useState(l?.data ?? hoje());
+  const [sentido, setSentido] = useState<"saida" | "entrada">(l && l.valor_centavos > 0 ? "entrada" : "saida");
+  const [valor, setValor] = useState(l ? (Math.abs(l.valor_centavos) / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 }) : "");
+  const [descricao, setDescricao] = useState(l?.descricao ?? "");
+  const [categoria, setCategoria] = useState<number | null>(l?.categoria_manual ? l.categoria_id : null);
+  const [fatura, setFatura] = useState(l?.fatura_mes ?? "");
+  const [parcela, setParcela] = useState(l?.parcela ? String(l.parcela) : ""), [total, setTotal] = useState(l?.total_parcelas ? String(l.total_parcelas) : "");
+  const conta = contas.find((c) => c.id === contaId);
+  const cartao = conta?.tipo === "CREDIT";
+  const centavos = lerDinheiro(valor);
+  const n = Number(parcela), t = Number(total);
+  const parcelaOk = (!parcela && !total) || (Number.isInteger(n) && Number.isInteger(t) && n >= 1 && n <= t);
+  const pronto = !!conta && /^\d{4}-\d{2}-\d{2}$/.test(data) && (centavos ?? 0) > 0 && !!descricao.trim() && (!cartao || parcelaOk);
+  const salvar = useMutation({
+    mutationFn: () => {
+      const d: EdicaoLancManual = {
+        conta_id: contaId, data, valor: sentido === "saida" ? -centavos! : centavos!, descricao: descricao.trim(), categoria_id: categoria,
+        // fatura vazia = a sugerida; na edição, mandar null só se o campo foi esvaziado (senão a escolhida some ao trocar a data)
+        ...(cartao ? { fatura: fatura || null, parcela: parcela ? n : null, total_parcelas: total ? t : null } : { fatura: null, parcela: null, total_parcelas: null }),
+      };
+      if (l && cartao && fatura === (l.fatura_mes ?? "") && (data !== l.data || contaId !== l.conta_id)) delete d.fatura; // a data ou o cartão mudou: a API sugere de novo
+      return l ? api.editarLancManual(l.id, d) : api.criarLancManual(d as Required<Pick<EdicaoLancManual, "conta_id" | "data" | "valor" | "descricao">> & EdicaoLancManual);
+    },
+    onSuccess: (r) => {
+      if (!l) (setValor(""), setDescricao(""), setCategoria(null), setFatura(""), setParcela(""), setTotal(""));
+      onPronto(r);
+    },
+  });
+  return (
+    <form className="painel nova-conta" onSubmit={(e) => (e.preventDefault(), pronto && salvar.mutate())}>
+      <div className="linha-form">
+        <select className="campo" name="manual-conta" aria-label="Conta manual" value={contaId} onChange={(e) => setContaId(e.target.value)}>
+          {contas.map((c) => <option key={c.id} value={c.id}>{c.apelido ?? c.nome}{c.pessoa === "PJ" ? " (PJ)" : ""}</option>)}
+        </select>
+        <input className="campo" name="manual-data" aria-label="Data" type="date" value={data} onChange={(e) => setData(e.target.value)} />
+        <div className="segmentado" role="group" aria-label="Sentido">
+          {(["saida", "entrada"] as const).map((s) => (
+            <button type="button" key={s} className={sentido === s ? "ativo" : ""} aria-pressed={sentido === s} onClick={() => setSentido(s)}>{s === "saida" ? "Saída" : "Entrada"}</button>
+          ))}
+        </div>
+        <input className="campo num" name="manual-valor" aria-label="Valor" inputMode="decimal" placeholder="Valor" value={valor} aria-invalid={!!valor && !((centavos ?? 0) > 0)} onChange={(e) => setValor(e.target.value)} />
+      </div>
+      <div className="linha-form">
+        <input className="campo" name="manual-descricao" aria-label="Descrição" placeholder="Descrição (como na fatura)" maxLength={200} value={descricao} onChange={(e) => setDescricao(e.target.value)} />
+        <SelectCategoria categorias={categorias} valor={categoria} vazio="Categoria pelas regras" onChange={setCategoria} />
+        {cartao && (
+          <>
+            <label className="mudo pequeno">Fatura <input className="campo" name="manual-fatura" type="month" aria-label="Fatura (mês do vencimento)" value={fatura} onChange={(e) => setFatura(e.target.value)} /></label>
+            <input className="campo num dia" name="manual-parcela" aria-label="Parcela" type="number" min={1} placeholder="Parc." value={parcela} aria-invalid={!parcelaOk} onChange={(e) => setParcela(e.target.value)} />
+            <span className="mudo">de</span>
+            <input className="campo num dia" name="manual-total" aria-label="Total de parcelas" type="number" min={1} placeholder="Total" value={total} aria-invalid={!parcelaOk} onChange={(e) => setTotal(e.target.value)} />
+          </>
+        )}
+        <button className="botao" disabled={!pronto || salvar.isPending}>{l ? "Salvar" : "Lançar"}</button>
+      </div>
+      {salvar.error && <div className="aviso erro" role="alert">{salvar.error.message}</div>}
+      <p className="mudo pequeno">
+        {cartao
+          ? "Conta na data da compra. Fatura em branco = a sugerida pela data e pelo dia do fechamento (depois dele, a seguinte). Parcela como está na fatura; a próxima vem na fatura seguinte."
+          : "Carga do benefício: entrada, numa categoria de renda. Compras: saída."}
+      </p>
+    </form>
   );
 }

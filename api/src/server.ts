@@ -22,7 +22,7 @@ import {
 } from "./totais.js";
 import { carregarRegras, limparCacheCategorias, NOMES_FIXOS, previaDaRegra, PRIORIDADE_PADRAO, reaplicarRegras, regraIgual } from "./categorizar.js";
 import type {
-  Analises, Bem, CandidatosAPagamento, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
+  Analises, ApagarContaManual, Bem, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
   MetaLinha, Metas, Ok, Orcamento, Patrimonio, PreviaRegra, Recorrente, Regra, RegraCriada, RegraLinha, ResultadoSync, Resumo, Ritmo, Sincronizacao,
   TotaisLancamentos,
 } from "./tipos.js";
@@ -125,7 +125,7 @@ app.get("/api/contas", async (): Promise<Contas> => {
   return {
     contas: (db.prepare(
       `SELECT ct.*, cx.conector, cx.imagem_url, cx.ultimo_sync
-       FROM contas ct JOIN conexoes cx ON cx.item_id = ct.item_id
+       FROM contas ct LEFT JOIN conexoes cx ON cx.item_id = ct.item_id
        ORDER BY ct.pessoa, ct.tipo, COALESCE(ct.apelido, ct.nome)`,
     ).all() as unknown as Omit<Conta, "faltas">[]).map((c) => ({ ...c, faltas: faltas.get(c.id) ?? null })),
     investimentos: db.prepare(
@@ -154,12 +154,117 @@ app.patch("/api/contas/:id", async (req): Promise<ContaLinha> => {
   return ouNaoEncontrado(db.prepare("SELECT * FROM contas WHERE id = ?").get(id) as unknown as ContaLinha | undefined, "conta");
 });
 
+// ---------------- contas manuais (lote 8): cartão ou carteira fora do Open Finance ----------------
+// rotas à parte, que só acham conta com item_id nulo: o ON DELETE CASCADE de uma conta do banco apagaria o histórico dela
+
+const contaManualOu404 = (id: string) =>
+  ouNaoEncontrado(db.prepare("SELECT * FROM contas WHERE id = ? AND item_id IS NULL").get(id) as unknown as ContaLinha | undefined, "conta manual");
+const idDaConta = (params: unknown) => z.object({ id: uuid }).parse(params).id;
+
+const camposContaManual = z.object({
+  nome: z.string().trim().min(1).max(60),
+  tipo: z.enum(["cartao", "carteira"]),
+  pessoa: pessoaPFPJ,
+  dia_vencimento: z.number().int().min(1).max(31).nullable(),
+  dia_fechamento: z.number().int().min(1).max(31).nullable(),
+  comeca_em: z.string().regex(mesRe),
+  texto_pagamento: z.string().max(100).nullable(), // gravado normalizado, como o texto das contas à mão
+}).partial();
+
+/** O texto e o "começa em" mudam a categoria dos pagamentos: reaplica na mesma transação. */
+function gravarContaManual(atual: ContaLinha | undefined, d: z.infer<typeof camposContaManual>): ContaLinha {
+  const cartao = atual ? atual.tipo === "CREDIT" : d.tipo === "cartao";
+  if (atual && d.tipo !== undefined && (d.tipo === "cartao") !== cartao) throw erro400("cartão ou carteira não muda depois de criada");
+  if (!cartao && [d.dia_vencimento, d.dia_fechamento, d.comeca_em, d.texto_pagamento].some((v) => v != null))
+    throw erro400("vencimento, fechamento, começa em e pagamento são só de cartão");
+  const nome = d.nome ?? atual?.nome;
+  if (!nome || (!atual && !d.tipo)) throw erro400("faltam nome e tipo (cartão ou carteira)");
+  const texto = d.texto_pagamento === undefined ? (atual?.texto_pagamento ?? null) : d.texto_pagamento?.trim() ? normalizarTexto(d.texto_pagamento) : null;
+  if (texto !== null && texto.length < MINIMO_LETRAS_DO_TEXTO)
+    throw erro400(`o texto do pagamento precisa de pelo menos ${MINIMO_LETRAS_DO_TEXTO} letras (números, símbolos e acentos não contam)`);
+  const vals = [
+    nome,
+    d.pessoa ?? atual?.pessoa ?? "PF",
+    d.dia_vencimento !== undefined ? d.dia_vencimento : (atual?.dia_vencimento ?? null),
+    d.dia_fechamento !== undefined ? d.dia_fechamento : (atual?.dia_fechamento ?? null),
+    cartao ? (d.comeca_em ?? atual?.comeca_em ?? diaDeHoje().slice(0, 7)) : null,
+    texto,
+  ];
+  return transacao(() => {
+    const id = atual?.id ?? crypto.randomUUID();
+    if (atual)
+      db.prepare("UPDATE contas SET nome = ?, pessoa = ?, dia_vencimento = ?, dia_fechamento = ?, comeca_em = ?, texto_pagamento = ? WHERE id = ?").run(...vals, id);
+    else
+      db.prepare(
+        `INSERT INTO contas (tipo, subtipo, nome, pessoa, dia_vencimento, dia_fechamento, comeca_em, texto_pagamento, id, item_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      ).run(cartao ? "CREDIT" : "BANK", cartao ? "CREDIT_CARD" : "CARTEIRA", ...vals, id);
+    reaplicarRegras();
+    return contaManualOu404(id);
+  });
+}
+
+app.post("/api/contas/manuais", async (req): Promise<ContaLinha> => gravarContaManual(undefined, camposContaManual.parse(req.body)));
+app.patch("/api/contas/manuais/:id", async (req): Promise<ContaLinha> =>
+  gravarContaManual(contaManualOu404(idDaConta(req.params)), camposContaManual.parse(req.body)));
+
+const oQueApagar = (id: string) =>
+  db.prepare("SELECT COUNT(*) AS lancamentos, COALESCE(SUM(valor_centavos), 0) AS total FROM lancamentos WHERE conta_id = ?").get(id) as unknown as ApagarContaManual;
+/** Primeira etapa do apagar: o que vai sumir. A segunda (DELETE) só apaga repetindo estes números. */
+app.get("/api/contas/manuais/:id/apagar", async (req): Promise<ApagarContaManual> => oQueApagar(contaManualOu404(idDaConta(req.params)).id));
+/** Leva os lançamentos e as regras só dela (cascata). Os pagamentos marcados à mão para ela voltam ao automático. */
+app.delete("/api/contas/manuais/:id", async (req): Promise<Ok> => {
+  const { id } = contaManualOu404(idDaConta(req.params));
+  const pedido = z.object({ lancamentos: z.coerce.number().int(), total: z.coerce.number().int() }).parse(req.query);
+  return transacao(() => {
+    const agora = oQueApagar(id);
+    if (agora.lancamentos !== pedido.lancamentos || agora.total !== pedido.total)
+      throw conflito(`nada foi apagado: a conta tem ${agora.lancamentos} lançamento(s) somando ${agora.total} centavos, não ${pedido.lancamentos} e ${pedido.total}`);
+    db.prepare("UPDATE lancamentos SET paga_conta_id = NULL, categoria_id = NULL, categoria_manual = 0, regra_id = NULL WHERE paga_conta_id = ?").run(id);
+    db.prepare("DELETE FROM contas WHERE id = ? AND item_id IS NULL").run(id);
+    reaplicarRegras();
+    return { ok: true };
+  });
+});
+
+/**
+ * "Buscar pagamentos": saídas dos últimos 3 meses de conta conectada que não é cartão, da mesma pessoa. As que têm uma palavra do nome do
+ * cartão vêm primeiro; o resto serve para escolher quando a loja cobra com outro nome. Pagamento de fatura entra: o vinculado já é um.
+ */
+app.get("/api/contas/manuais/:id/candidatos", async (req): Promise<CandidatosDoCartao> => {
+  const k = contaManualOu404(idDaConta(req.params));
+  if (k.tipo !== "CREDIT") throw erro400("só cartão tem pagamento vinculado");
+  const hoje = diaDeHoje();
+  const linhas = db.prepare(
+    `SELECT l.id, l.data, -l.valor_centavos AS valor, COALESCE(l.descricao, l.descricao_original, '') AS descricao, l.descricao_original,
+            COALESCE(ct.apelido, ct.nome) AS conta
+     ${LANCAMENTOS} WHERE l.data BETWEEN date(?, '-92 days') AND ? AND ct.pessoa = ? AND ct.oculta = 0 AND ct.item_id IS NOT NULL
+       AND ct.tipo IS NOT 'CREDIT' AND l.valor_centavos < 0 AND ${SOMA}
+     ORDER BY l.data DESC, l.id`,
+  ).all(hoje, hoje, k.pessoa) as unknown as (Omit<CandidatosDoCartao[number], "nome" | "parecido" | "casa"> & { descricao_original: string | null })[];
+  const palavras = chaveDe(k.nome ?? "").split(" ").filter((p) => p.length >= MINIMO_LETRAS_DO_TEXTO);
+  return linhas
+    .map(({ descricao_original, ...c }) => {
+      const nome = normalizarTexto(descricao_original ?? "");
+      return { ...c, nome, parecido: palavras.some((p) => nome.includes(p)), casa: !!k.texto_pagamento && nome.includes(k.texto_pagamento) };
+    })
+    .sort((a, b) => Number(b.parecido) - Number(a.parecido)); // estável: em cada grupo, do mais novo ao mais antigo
+});
+
+/** Fatura (mês do vencimento) de uma compra no cartão manual: depois do dia do fechamento é a seguinte. Sem fechamento, o mês da compra. */
+function faturaDe(data: string, fechamento: number | null, vencimento: number | null) {
+  const mes = data.slice(0, 7);
+  if (fechamento === null) return mes;
+  const fecha = Number(data.slice(8)) > fechamento ? somarMes(mes, 1) : mes;
+  return vencimento !== null && vencimento <= fechamento ? somarMes(fecha, 1) : fecha; // vence antes do dia do fechamento = no mês seguinte
+}
+
 // ---------------- lançamentos ----------------
 
 const SELECT_LANC = `
   SELECT l.id, l.conta_id, l.data, l.descricao, l.descricao_original, l.valor_centavos, l.tipo, l.status,
          l.categoria_id, l.categoria_manual, l.categoria_pluggy, l.comerciante, l.parcela, l.total_parcelas,
-         l.notas, l.tags, l.ignorado, l.mcc,
+         l.notas, l.tags, l.ignorado, l.mcc, l.fatura_mes, l.paga_conta_id, ct.item_id IS NULL AS manual,
          json_extract(l.bruto, '$.creditCardMetadata.cardNumber') AS cartao_final,
          COALESCE(json_extract(l.bruto, '$.creditCardMetadata.transactionDateTime'), json_extract(l.bruto, '$.creditCardMetadata.purchaseDate')) AS compra_utc,
          COALESCE(ct.apelido, ct.nome) AS conta, ct.tipo AS conta_tipo, ct.pessoa,
@@ -184,6 +289,7 @@ const formatarLanc = ({ compra_utc, ...r }: Record<string, unknown>): Lancamento
   soma: !!r.soma,
   estorno: !!r.estorno,
   categoria_manual: !!r.categoria_manual,
+  manual: !!r.manual,
 }) as unknown as Lancamento;
 
 /** Os filtros da tela Lançamentos: a lista e os totais dela usam o mesmo trecho. */
@@ -254,14 +360,27 @@ app.patch("/api/lancamentos/:id", async (req): Promise<LancamentoEditado> => {
       notas: z.string().max(1000).nullable().optional(),
       tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
       ignorado: z.boolean().optional(),
+      paga_conta_id: uuid.nullable().optional(), // marca avulsa: "pagamento do cartão manual X"; null desfaz (volta ao automático)
     })
     .parse(req.body);
 
   const sets: string[] = ["atualizado_em = datetime('now','localtime')"];
   const vals: (string | number | null)[] = [];
   if (d.descricao !== undefined) (sets.push("descricao = ?"), vals.push(d.descricao));
+  if (d.paga_conta_id !== undefined && d.categoria_id !== undefined) throw erro400("use paga_conta_id ou categoria_id, não os dois");
+  if (d.paga_conta_id) {
+    if (!db.prepare("SELECT 1 FROM contas WHERE id = ? AND item_id IS NULL AND tipo = 'CREDIT'").get(d.paga_conta_id)) throw erro400("o cartão manual não existe");
+    if (!db.prepare(`SELECT 1 ${LANCAMENTOS} WHERE l.id = ? AND l.valor_centavos < 0 AND ct.item_id IS NOT NULL AND ct.tipo IS NOT 'CREDIT'`).get(id))
+      throw erro400("só saída de conta conectada (não cartão) paga a fatura de um cartão manual");
+    sets.push("paga_conta_id = ?", "categoria_id = (SELECT id FROM categorias WHERE nome = 'Pagamento de fatura')", "categoria_manual = 1", "regra_id = NULL");
+    vals.push(d.paga_conta_id);
+  } else if (d.paga_conta_id === null) {
+    // só desfaz a marca: a categoria escolhida à mão de quem não tem marca fica
+    const marcado = db.prepare("SELECT 1 FROM lancamentos WHERE id = ? AND paga_conta_id IS NOT NULL").get(id);
+    if (marcado) sets.push("paga_conta_id = NULL", "categoria_id = NULL", "categoria_manual = 0", "regra_id = NULL");
+  }
   if (d.categoria_id !== undefined) {
-    sets.push("categoria_id = ?", "categoria_manual = ?", "regra_id = NULL");
+    sets.push("categoria_id = ?", "categoria_manual = ?", "regra_id = NULL", "paga_conta_id = NULL");
     vals.push(d.categoria_id, d.categoria_id === null ? 0 : 1);
   }
   if (d.notas !== undefined) (sets.push("notas = ?"), vals.push(d.notas));
@@ -269,11 +388,79 @@ app.patch("/api/lancamentos/:id", async (req): Promise<LancamentoEditado> => {
   if (d.ignorado !== undefined) (sets.push("ignorado = ?"), vals.push(d.ignorado ? 1 : 0));
   return transacao(() => {
     db.prepare(`UPDATE lancamentos SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id);
-    const mudaram = d.categoria_id !== undefined || d.ignorado !== undefined ? reaplicarRegras().filter((x) => x !== id) : [];
+    const mudaram = d.categoria_id !== undefined || d.ignorado !== undefined || d.paga_conta_id !== undefined ? reaplicarRegras().filter((x) => x !== id) : [];
     const outros = db.prepare(`${SELECT_LANC} WHERE l.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(mudaram)) as Record<string, unknown>[];
     const editado = ouNaoEncontrado(db.prepare(`${SELECT_LANC} WHERE l.id = ?`).get(id), "lançamento") as Record<string, unknown>;
     return { ...formatarLanc(editado), tambem_mudaram: outros.map(formatarLanc) };
   });
+});
+
+// lançamento manual: só em conta manual, id com prefixo próprio (nunca colide com a Pluggy); edita por inteiro e se apaga
+const dataRe = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const camposLancManual = z.object({
+  conta_id: uuid,
+  data: z.string().regex(dataRe).refine((d) => new Date(`${d}T12:00:00Z`).toISOString().startsWith(d), "data que não existe"),
+  valor: z.number().int().min(-1e11).max(1e11).refine((v) => v !== 0, "valor zero"), // centavos; saída negativa
+  descricao: z.string().trim().min(1).max(200),
+  categoria_id: z.number().int().nullable(), // null = pelas regras
+  fatura: z.string().regex(mesRe).nullable(), // só cartão; null = a sugerida pela data e pelo fechamento
+  parcela: z.number().int().min(1).max(600).nullable(),
+  total_parcelas: z.number().int().min(1).max(600).nullable(),
+}).partial();
+interface LancManual {
+  id: string; conta_id: string; data: string; valor_centavos: number; descricao_original: string; categoria_id: number | null;
+  categoria_manual: number; parcela: number | null; total_parcelas: number | null; fatura_mes: string | null;
+}
+const lancManualOu404 = (params: unknown) => {
+  const { id } = z.object({ id: z.string().min(1).max(100) }).parse(params);
+  return ouNaoEncontrado(db.prepare("SELECT * FROM lancamentos WHERE id = ? AND id LIKE 'manual-%'").get(id) as unknown as LancManual | undefined, "lançamento manual");
+};
+const lerLancamento = (id: string) => formatarLanc(ouNaoEncontrado(db.prepare(`${SELECT_LANC} WHERE l.id = ?`).get(id), "lançamento") as Record<string, unknown>);
+
+/** A descrição vai também para a original: é nela que regra e recorrentes casam. */
+function gravarLancManual(atual: LancManual | undefined, d: z.infer<typeof camposLancManual>): Lancamento {
+  if (!atual && !d.conta_id) throw erro400("faltam conta, data, valor e descrição");
+  const conta = contaManualOu404(d.conta_id ?? atual!.conta_id);
+  const data = d.data ?? atual?.data, valor = d.valor ?? atual?.valor_centavos, descricao = d.descricao ?? atual?.descricao_original;
+  if (!data || !valor || !descricao) throw erro400("faltam conta, data, valor e descrição");
+  const parcela = d.parcela !== undefined ? d.parcela : (atual?.parcela ?? null);
+  const total = d.total_parcelas !== undefined ? d.total_parcelas : (atual?.total_parcelas ?? null);
+  if ((parcela === null) !== (total === null) || (parcela ?? 0) > (total ?? 0)) throw erro400("parcela é n de total: as duas, com n até o total");
+  const cartao = conta.tipo === "CREDIT";
+  if (!cartao && d.fatura) throw erro400("fatura é só de cartão");
+  // a fatura escolhida fica enquanto a data e o cartão não mudam
+  const manter = d.fatura === undefined && !!atual?.fatura_mes && d.data === undefined && atual.conta_id === conta.id;
+  const fatura = !cartao ? null : d.fatura ? d.fatura : manter ? atual!.fatura_mes : faturaDe(data, conta.dia_fechamento, conta.dia_vencimento);
+  const [categoria, manual] = d.categoria_id !== undefined ? [d.categoria_id, d.categoria_id === null ? 0 : 1] : [atual?.categoria_id ?? null, atual?.categoria_manual ?? 0];
+  const vals = [conta.id, data, descricao, descricao, valor, valor < 0 ? "DEBIT" : "CREDIT", categoria, manual, parcela, total, fatura];
+  return transacao(() => {
+    const id = atual?.id ?? `manual-${crypto.randomUUID()}`;
+    if (atual)
+      db.prepare(
+        `UPDATE lancamentos SET conta_id = ?, data = ?, descricao_original = ?, descricao = ?, valor_centavos = ?, tipo = ?, categoria_id = ?,
+           categoria_manual = ?, parcela = ?, total_parcelas = ?, fatura_mes = ?, regra_id = NULL, atualizado_em = datetime('now','localtime') WHERE id = ?`,
+      ).run(...vals, id);
+    else
+      db.prepare(
+        `INSERT INTO lancamentos (conta_id, data, descricao_original, descricao, valor_centavos, tipo, categoria_id, categoria_manual,
+           parcela, total_parcelas, fatura_mes, id, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'POSTED')`,
+      ).run(...vals, id);
+    reaplicarRegras();
+    return lerLancamento(id);
+  });
+}
+
+app.post("/api/lancamentos/manuais", async (req): Promise<Lancamento> => gravarLancManual(undefined, camposLancManual.parse(req.body)));
+app.get("/api/lancamentos/manuais/:id", async (req): Promise<Lancamento> => lerLancamento(lancManualOu404(req.params).id));
+app.patch("/api/lancamentos/manuais/:id", async (req): Promise<Lancamento> => gravarLancManual(lancManualOu404(req.params), camposLancManual.parse(req.body)));
+/** Segunda etapa do apagar (a primeira é o GET): só com a descrição e o valor (centavos) que ela mostrou. */
+app.delete("/api/lancamentos/manuais/:id", async (req): Promise<Ok> => {
+  const l = lerLancamento(lancManualOu404(req.params).id);
+  const pedido = z.object({ descricao: z.string(), valor: z.coerce.number().int() }).parse(req.query);
+  if (pedido.descricao !== l.descricao || pedido.valor !== l.valor_centavos)
+    throw conflito(`nada foi apagado: o lançamento é "${l.descricao}" de ${l.valor_centavos} centavos`);
+  db.prepare("DELETE FROM lancamentos WHERE id = ?").run(l.id);
+  return { ok: true };
 });
 
 /** De qual compra veio um crédito no cartão: até 5 candidatas do mesmo cartão. Só mostra; quem escolhe é o Paulo. */

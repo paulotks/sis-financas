@@ -22,7 +22,7 @@ export interface Linha extends Movimento {
   parcela: number | null;
   total_parcelas: number | null;
   conta_tipo: string | null;
-  item_id: string;
+  item_id: string | null; // nulo = conta manual
   banco: string | null;
   pessoa: string;
   oculta: number;
@@ -34,6 +34,8 @@ interface Contexto {
   /** Categorias que não contam no resumo (grupo transferencia). */
   foraDoResumo: Set<number>;
   categoriaPorNome: (nome: string) => number | null;
+  /** Pagamentos de cartão manual (lote 8): saem do resumo pelo vínculo, não por decisão do usuário; não travam o Pix no crédito. */
+  vinculados: Set<string>;
 }
 interface Adaptador {
   nome: string;
@@ -109,10 +111,11 @@ export const fechamentoAbreOSeguinte = (banco: string | null) => !!ADAPTADORES[b
 /**
  * Pix no crédito do Nubank: (1) +X entra na conta, (2) o Pix de −X sai dela e (3) o cartão cobra X mais a tarifa. O gasto é a (3), então
  * (1) e (2) saem do resumo, sempre juntas, e a (3) sem categoria própria herda a que a (2) teria. Vale acima das regras.
- * Devolve só o que muda. Não mexe se falta a (3) ou se alguma perna já está fora do resumo: assim nunca muda o resultado do mês.
+ * Devolve só o que muda. Não mexe se falta a (3) ou se alguma perna já está fora do resumo: assim nunca muda o resultado do mês. A
+ * exceção é a (2) que paga um cartão manual (vínculo do lote 8): a (3) herda Pagamento de fatura, porque as compras já estão no cartão manual.
  * ponytail: as pernas são casadas pelo horário (1 s entre elas nos dados reais); se o banco parar de mandar a hora, vale a 1ª do mesmo dia.
  */
-function pixNoCredito(linhas: Linha[], { categoriaDe, foraDoResumo, categoriaPorNome }: Contexto) {
+function pixNoCredito(linhas: Linha[], { categoriaDe, foraDoResumo, categoriaPorNome, vinculados }: Contexto) {
   const trocas = new Map<string, number | null>();
   const fora = (l: Linha) => l.ignorado === 1 || foraDoResumo.has(categoriaDe(l) ?? 0);
   const vivas = linhas.filter((l) => l.status !== "REMOVIDO");
@@ -132,7 +135,7 @@ function pixNoCredito(linhas: Linha[], { categoriaDe, foraDoResumo, categoriaPor
       const tarifa = (-l.valor_centavos * (l.total_parcelas || 1)) / entrou.valor_centavos; // 1 = sem tarifa
       return l.conta_tipo === "CREDIT" && l.item_id === entrou.item_id && l.pessoa === entrou.pessoa && !l.oculta && (l.parcela ?? 1) === 1 && tarifa >= 1 && tarifa <= 1.5;
     });
-    if (!saiu || !cobranca || entrou.categoria_manual || saiu.categoria_manual || entrou.ignorado || fora(saiu) || fora(cobranca)) continue;
+    if (!saiu || !cobranca || entrou.categoria_manual || saiu.categoria_manual || entrou.ignorado || (fora(saiu) && !vinculados.has(saiu.id)) || fora(cobranca)) continue;
     const transferencia = categoriaPorNome("Transferência entre contas");
     trocas.set(entrou.id, transferencia).set(saiu.id, transferencia);
     const parcelas = vivas.filter((l) =>

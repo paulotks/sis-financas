@@ -1,6 +1,6 @@
 # Lote 8: Lançamentos manuais
 
-> Status: **a fazer**. Voltar ao [índice](../README.md).
+> Status: **em andamento**. Voltar ao [índice](../README.md).
 
 Item 84 ([backlog](../backlog.md)), em duas fatias, nesta ordem. Decidido com o Paulo em 2026-11-30 (entrevista).
 
@@ -56,16 +56,28 @@ mês um agente (pelo MCP) ou ele mesmo lança as compras a partir da fatura deta
 
 ## Fatia 1: conta manual, lançamentos e pagamento vinculado
 
-Migração.
+Migração (17). **Feita** (ainda sem a fatia 2).
 
-- Conta manual em `contas`, marcada como manual (a sincronização nunca a toca; `removerSumidos` é por conta conectada). Hoje
-  `contas.item_id` é `NOT NULL` com FK para `conexoes`: decidir na implementação entre recriar `contas` com `item_id` nulo (sem cascata dentro
-  da migração, ver `CLAUDE.md`) ou outro caminho que **não** ponha uma conexão falsa no laço da sincronização nem na tela Conexões (n/5).
-- Campos do cartão manual (vencimento, fechamento, começa em, texto do pagamento) e `lancamentos` ganha a fatura do lançamento manual.
-- `lancamentos.id` de manual com prefixo próprio (nunca colide com id da Pluggy).
-- Pagamento vinculado no cálculo de categoria (`categorizar.ts`), com o "começa em".
-- Telas: Nova conta manual, Buscar/Vincular pagamento, Novo lançamento, edição e apagar; marca avulsa.
-- MCP: criar, editar e apagar (duas etapas) conta e lançamento manual.
+- Conta manual = `contas.item_id` **nulo**: a migração recria `contas` (o SQLite não tira `NOT NULL`), com os mesmos ids. Nada de conexão
+  falsa: a sincronização e a tela Conexões só leem `conexoes`. Cartão = `tipo 'CREDIT'`; carteira = `tipo 'BANK'`, `subtipo 'CARTEIRA'`. Saldo
+  nulo, por isso fora do patrimônio sem regra nova. O id da conta é um uuid comum (passa nos validadores que já existiam).
+- Campos novos em `contas`: `dia_vencimento`, `dia_fechamento`, `comeca_em`, `texto_pagamento` (normalizado como nas contas à mão, 3 letras ou
+  mais). Em `lancamentos`: `fatura_mes` (mês do vencimento, só cartão manual) e `paga_conta_id` (a marca avulsa; sem FK, apagar o cartão limpa
+  à mão e devolve o pagamento ao automático). `fatura_id` continua só da Pluggy.
+- `lancamentos.id` de manual = `manual-<uuid>`. A descrição grava também em `descricao_original`: regra e recorrente casam por ela.
+- Fatura sugerida: compra depois do dia do fechamento é do ciclo seguinte; se o vencimento cai num dia menor ou igual ao do fechamento, vence
+  no mês seguinte ao fechamento. Sem fechamento, o mês da compra. A escolhida à mão fica enquanto a data e a conta não mudam.
+- Pagamento vinculado em `calcular` (`categorizar.ts`), antes das trocas do Pix no crédito: só saída de conta **conectada que não é cartão**
+  (compra no cartão conectado com o mesmo nome não é pagamento; carteira manual também não). No cálculo, o banco da conta manual é `'manual'`:
+  nulo faria valer os `internos` de todos os bancos. Cartão oculto ou PJ continua vinculando (senão o pagamento voltaria a gasto em dobro).
+- "Buscar pagamentos": saídas dos últimos 3 meses de conta conectada (não cartão) da mesma pessoa; as que têm uma palavra do nome do cartão
+  vêm primeiro, e a busca acha a que vem com outro nome. Conta à mão (lote 7) não casa com carteira manual.
+- Rotas `/api/contas/manuais` e `/api/lancamentos/manuais`: só acham o que é manual (o `ON DELETE CASCADE` de conta do banco apagaria o
+  histórico). Apagar: `GET .../apagar` (conta: quantos lançamentos e o total) ou o próprio lançamento; o `DELETE` só apaga repetindo os números.
+- Telas: Contas ("Nova conta manual"; o cartão manual edita dias, começo e texto, busca o pagamento e apaga); Lançamentos ("Novo lançamento",
+  Editar e Apagar na linha manual; escolher Pagamento de fatura numa saída de conta pergunta de qual cartão manual, que é a marca avulsa).
+- MCP: `definir_conta_manual`, `candidatos_pagamento_manual`, `apagar_conta_manual`, `definir_lancamento_manual`, `apagar_lancamento_manual`
+  (duas etapas) e `paga_cartao_manual` em `categorizar_lancamento`.
 
 ## Fatia 2: valor da fatura, resto e Contas do mês
 

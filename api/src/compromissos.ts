@@ -235,13 +235,13 @@ export function faturasDoCartao(
 export const lerCadastros = () =>
   db.prepare("SELECT id, nome, valor_centavos AS valor, dia, texto, inicio, fim FROM compromissos ORDER BY id").all() as unknown as CompromissoCadastrado[];
 
-/** Saída de conta PF que não é cartão (o do cartão já está na fatura), com os filtros do Resumo, no mês e até hoje. */
+/** Saída de conta PF conectada que não é cartão (o do cartão já está na fatura; carteira manual não paga conta), com os filtros do Resumo, no mês e até hoje. */
 export function candidatosDoMes(mes: string, hoje: string): CandidatoAPagamento[] {
   const ate = fimDoMes(mes) < hoje ? fimDoMes(mes) : hoje;
   return (db.prepare(
     `SELECT l.id, l.data, -l.valor_centavos AS valor, COALESCE(l.descricao, l.descricao_original, '') AS descricao, l.descricao_original,
             COALESCE(ct.apelido, ct.nome) AS conta
-     ${BASE_RESUMO} AND ct.tipo IS NOT 'CREDIT' AND l.valor_centavos < 0 ORDER BY l.data, l.id`,
+     ${BASE_RESUMO} AND ct.item_id IS NOT NULL AND ct.tipo IS NOT 'CREDIT' AND l.valor_centavos < 0 ORDER BY l.data, l.id`,
   ).all(`${mes}-01`, ate, "PF") as unknown as (CandidatoAPagamento & { descricao_original: string | null })[])
     .map(({ descricao_original, ...c }) => ({ ...c, nome: normalizarTexto(descricao_original ?? "") }));
 }

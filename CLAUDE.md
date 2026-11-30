@@ -127,6 +127,14 @@ web/src/
   Final do cartão e hora da compra (`cartao_final`, `compra_em` em Brasília, "AAAA-MM-DD HH:MM" ou só a data) são lidos do `bruto` no `SELECT_LANC`, sem coluna.
   Nada disso entra em categoria nem em total.
 - Contas têm `pessoa` PF/PJ. Conta PJ não entra no orçamento da casa. O resumo filtra por pessoa.
+- **Conta manual** (item 84, `docs/specs/lote-8.md`): `contas.item_id` **nulo** (cartão = `CREDIT`; carteira = `BANK` com `subtipo = 'CARTEIRA'`).
+  A sincronização e a tela Conexões só passam por `conexoes`: nunca a tocam. Saldo nulo = fora do patrimônio. Consulta que junta `conexoes`
+  com `contas` usa `LEFT JOIN` quando a manual tem de aparecer; no cálculo de categoria o banco dela é `'manual'` (nulo aplicaria os `internos`
+  de todos). Lançamento manual: id `manual-<uuid>`, `descricao_original` = descrição (regra e recorrente casam por ela), `fatura_mes` no cartão.
+  Só as rotas `/manuais` editam por inteiro e apagam, e elas recusam o que veio do banco. Apagar conta ou lançamento manual é em duas etapas
+  (a rota exige os números que a primeira mostrou). **Pagamento vinculado:** do `comeca_em` em diante, saída de conta conectada que não é
+  cartão cujo `nomeDe(chaveDe(descricao_original))` contém o `texto_pagamento` de um cartão manual vira Pagamento de fatura, em `calcular`
+  (`categorizar.ts`): acima das regras, abaixo da edição à mão. Não é regra. Marca avulsa = `lancamentos.paga_conta_id` + Pagamento de fatura à mão.
 
 ## Pluggy — o que já se sabe
 

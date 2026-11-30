@@ -9,7 +9,7 @@ import { z } from "zod";
 import { GRUPOS } from "./grupos.js";
 import { chaveDe } from "./recorrentes.js"; // função pura, sem base
 import type {
-  Analises, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Contas, Lancamento, LancamentoEditado, ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio,
+  Analises, ApagarContaManual, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, ContaLinha, Contas, Lancamento, LancamentoEditado, ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio,
   PreviaRegra, Recorrente, Regra, RegraCriada, Resumo, Ritmo, Sincronizacao, TotaisLancamentos,
 } from "./tipos.js"; // o formato das respostas da API; só tipo, some na compilação
 
@@ -93,7 +93,14 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
   categorizando: o mesmo nome costuma aparecer pagando e recebendo. Entre regras que pegam o mesmo lançamento, vence a de texto mais longo.
 - Orçamento é só PF e vale do mês informado em diante, até a próxima mudança. 0 = sem orçamento. Em categoria de renda, o valor é a renda
   esperada (e não entra no planejado de gasto). Compare sempre o planejado com a renda esperada: plano do tamanho da renda não guarda nada.
-- O app sincroniza sozinho (confere a cada 3 h se o banco atualizou; o banco atualiza 1x por dia). Sincronize só se o Paulo pedir.`;
+- O app sincroniza sozinho (confere a cada 3 h se o banco atualizou; o banco atualiza 1x por dia). Sincronize só se o Paulo pedir.
+- Conta manual (manual: true em contas): cartão ou carteira (VA, VR) fora do Open Finance, lançada à mão ou por você. Os lançamentos dela
+  somam em tudo (resumo, orçamento, alarme, análises, recorrentes), menos no patrimônio (não tem saldo; dívida de cartão fora do Open Finance
+  é linha de bens). VA/VR: a carga é entrada numa categoria de renda; as compras, saídas. Compra de cartão manual conta na data dela e leva a
+  fatura (mês do vencimento). Pagamento vinculado: do comeca_em em diante, a saída de conta conectada (não cartão) cujo nome contém o
+  texto_pagamento do cartão vira Pagamento de fatura (fora do resumo), porque as compras já contam; antes do comeca_em continua gasto. Não é
+  regra de categoria. Nome que muda todo mês: marca avulsa (categorizar_lancamento com paga_cartao_manual). Você cria, edita e apaga conta e
+  lançamento manual; apagar é em duas etapas (a primeira só mostra o que vai sumir: mostre ao Paulo antes da segunda). Do banco, nada se apaga.`;
 
 const texto = (dados: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(dados) }] });
 const falha = (mensagem: string): CallToolResult => ({ isError: true, content: [{ type: "text", text: mensagem }] });
@@ -124,6 +131,9 @@ const enxugar = (l: Lancamento) => ({
   ...(l.ignorado && { ignorado: true }),
   ...(l.notas && { notas: l.notas }),
   ...(l.tags?.length && { tags: l.tags }),
+  ...(l.manual && { manual: true }),
+  ...(l.fatura_mes && { fatura: l.fatura_mes }),
+  ...(l.paga_conta_id && { paga_cartao_manual: l.paga_conta_id }),
 });
 
 /** Pendentes juntos por descrição parecida e sinal, para decidir uma regra por grupo em vez de um por um. */
@@ -544,7 +554,7 @@ export function criarServidor(base: string) {
 
   servidor.registerTool(
     "contas",
-    { description: "Contas, cartões, investimentos e cofrinhos com saldo, limite e vencimento. Em cartão, saldo = limite usado, e vêm também o que o limite já conta e ainda não apareceu e as faturas com lançamento faltando.", inputSchema: { pessoa }, annotations: LEITURA },
+    { description: "Contas, cartões, investimentos e cofrinhos com saldo, limite e vencimento. Em cartão, saldo = limite usado, e vêm também o que o limite já conta e ainda não apareceu e as faturas com lançamento faltando. manual: true = conta manual (cartão ou carteira fora do Open Finance), sem saldo.", inputSchema: { pessoa }, annotations: LEITURA },
     (a) =>
       tentar(async () => {
         const { contas, investimentos } = await ler<Contas>("/api/contas");
@@ -555,6 +565,12 @@ export function criarServidor(base: string) {
             limite: reais(c.limite_centavos), limite_disponivel: reais(c.limite_disponivel_centavos),
             fechamento: c.fechamento, vencimento: c.vencimento, oculta: !!c.oculta, saldo_lido_em: c.atualizado_em, ultimo_sync: c.ultimo_sync,
             usa_cofrinho: c.usa_reservas === null ? null : !!c.usa_reservas,
+            ...(c.item_id === null && {
+              manual: true,
+              ...(c.tipo === "CREDIT"
+                ? { dia_vencimento: c.dia_vencimento, dia_fechamento: c.dia_fechamento, comeca_em: c.comeca_em, texto_pagamento: c.texto_pagamento }
+                : { carteira: true }),
+            }),
             ...(c.faltas && {
               ainda_nao_apareceu_ate: reais(c.faltas.nao_apareceu),
               faturas_que_nao_fecham: c.faltas.faturas.map((f) => ({ vencimento_de: f.de, vencimento_ate: f.ate, faturas: f.qtd, falta_em_cada: reais(f.diferenca) })),
@@ -570,7 +586,7 @@ export function criarServidor(base: string) {
       }),
   );
 
-  // ---------------- escrita (sem conectar banco, apagar, trocar PF/PJ, mexer em bens, dizer se a conta usa cofrinho, encerrar ou ligar meta: isso é só na tela) ----------------
+  // ---------------- escrita (sem conectar banco, apagar o que veio do banco, trocar PF/PJ de conta do banco, mexer em bens, dizer se a conta usa cofrinho, encerrar ou ligar meta: isso é só na tela) ----------------
 
   const ESCRITA = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
   const TROCA = { ...ESCRITA, destructiveHint: true, idempotentHint: true }; // substitui um valor que já existia
@@ -615,11 +631,14 @@ export function criarServidor(base: string) {
         descricao: z.string().trim().min(1).max(200).optional(),
         notas: z.string().max(1000).nullable().optional().describe("substitui as notas atuais"),
         tags: z.array(z.string().trim().min(1).max(40)).max(20).optional().describe("substitui as tags atuais"),
+        paga_cartao_manual: z.string().uuid().nullable().optional()
+          .describe("marca avulsa: esta saída de conta paga a fatura do cartão manual com este id (vira Pagamento de fatura, edição manual); null desfaz. Não junto com categoria_id"),
       },
       annotations: TROCA,
     },
-    ({ id, ...mudancas }) =>
+    ({ id, paga_cartao_manual, ...resto }) =>
       tentar(async () => {
+        const mudancas = { ...resto, paga_conta_id: paga_cartao_manual };
         if (!Object.values(mudancas).some((v) => v !== undefined)) throw new Error("Nada para mudar.");
         const l = await chamar<LancamentoEditado>("PATCH", `/api/lancamentos/${encodeURIComponent(id)}`, mudancas);
         return { ...enxugar(l), ...(l.tambem_mudaram.length > 0 && { tambem_mudaram: l.tambem_mudaram.map(enxugar) }) };
@@ -733,6 +752,123 @@ export function criarServidor(base: string) {
         return { ok: true, analise_desde: (await ler<Analises>("/api/analises")).inicio };
       }),
   );
+
+  // ---------------- contas e lançamentos manuais (lote 8): o MCP faz tudo o que a tela faz; apagar é em duas etapas ----------------
+
+  const enxugarContaManual = (c: ContaLinha) => ({
+    id: c.id, nome: c.apelido ?? c.nome, tipo: c.tipo === "CREDIT" ? "cartao" : "carteira", pessoa: c.pessoa,
+    ...(c.tipo === "CREDIT" && { dia_vencimento: c.dia_vencimento, dia_fechamento: c.dia_fechamento, comeca_em: c.comeca_em, texto_pagamento: c.texto_pagamento }),
+  });
+
+  servidor.registerTool(
+    "definir_conta_manual",
+    {
+      description: "Cria (sem id: nome e tipo obrigatórios) ou edita (com id, vindo de contas com manual: true; só o que vier muda) uma conta manual: cartão ou carteira (VA, VR) fora do Open Finance. Os lançamentos dela somam em tudo, menos no patrimônio. No cartão, texto_pagamento é o trecho do nome da saída de conta que paga a fatura (veja candidatos_pagamento_manual): do comeca_em em diante essa saída vira Pagamento de fatura, para não contar duas vezes. Só com o ok do Paulo.",
+      inputSchema: {
+        id: z.string().uuid().optional().describe("id da conta manual; sem ele, cria"),
+        nome: z.string().trim().min(1).max(60).optional(),
+        tipo: z.enum(["cartao", "carteira"]).optional().describe("só ao criar; não muda depois"),
+        pessoa: z.enum(["PF", "PJ"]).optional().describe("ao criar, PF se não vier"),
+        dia_vencimento: z.number().int().min(1).max(31).nullable().optional().describe("só cartão"),
+        dia_fechamento: z.number().int().min(1).max(31).nullable().optional().describe("só cartão; compra depois deste dia é da fatura seguinte"),
+        comeca_em: mes.optional().describe("só cartão: primeiro mês com as compras lançadas; antes dele o pagamento continua gasto. Ao criar, sem ele, o atual"),
+        texto_pagamento: z.string().max(100).nullable().optional().describe("só cartão, 3 letras ou mais; null tira o vínculo. Não é regra de categoria"),
+      },
+      annotations: TROCA,
+    },
+    ({ id, ...d }) =>
+      tentar(async () => {
+        if (id === undefined) return enxugarContaManual(await chamar<ContaLinha>("POST", "/api/contas/manuais", d));
+        if (!Object.values(d).some((v) => v !== undefined)) throw new Error("Nada para mudar.");
+        return enxugarContaManual(await chamar<ContaLinha>("PATCH", `/api/contas/manuais/${id}`, d));
+      }),
+  );
+
+  servidor.registerTool(
+    "candidatos_pagamento_manual",
+    {
+      description: "Para achar o texto_pagamento de um cartão manual: as saídas dos últimos 3 meses de conta conectada (não cartão) da mesma pessoa. parecido = tem uma palavra do nome do cartão (vêm primeiro); casa = o texto atual já pega. Proponha como texto o nome (já normalizado) do pagamento que o Paulo reconhecer.",
+      inputSchema: { id: z.string().uuid().describe("id do cartão manual") },
+      annotations: LEITURA,
+    },
+    (a) =>
+      tentar(async () =>
+        (await ler<CandidatosDoCartao>(`/api/contas/manuais/${a.id}/candidatos`)).slice(0, 60).map((c) => ({
+          data: c.data, valor: reais(c.valor), descricao: c.descricao, conta: c.conta, nome: c.nome, ...(c.parecido && { parecido: true }), ...(c.casa && { casa: true }),
+        }))),
+  );
+
+  servidor.registerTool(
+    "apagar_conta_manual",
+    {
+      description: "Apaga uma conta manual com todos os lançamentos dela. Em duas etapas: sem lancamentos e total, só devolve o que vai sumir (nada apaga); mostre ao Paulo e, com o ok dele, chame de novo repetindo os dois números. Conta do banco não se apaga.",
+      inputSchema: {
+        id: z.string().uuid(),
+        lancamentos: z.number().int().min(0).optional().describe("o número que a primeira chamada devolveu"),
+        total: z.number().optional().describe("o total em reais que a primeira chamada devolveu"),
+      },
+      annotations: { ...ESCRITA, destructiveHint: true },
+    },
+    (a) =>
+      tentar(async () => {
+        if (a.lancamentos === undefined || a.total === undefined) {
+          const v = await ler<ApagarContaManual>(`/api/contas/manuais/${a.id}/apagar`);
+          return { apagado: false, vai_apagar: { lancamentos: v.lancamentos, total: reais(v.total) }, falta: "o ok do Paulo; depois chame de novo com estes dois números" };
+        }
+        await chamar<Ok>("DELETE", `/api/contas/manuais/${a.id}?${new URLSearchParams({ lancamentos: String(a.lancamentos), total: String(Math.round(a.total * 100)) })}`);
+        return { apagado: true };
+      }),
+  );
+
+  servidor.registerTool(
+    "definir_lancamento_manual",
+    {
+      description: "Cria (sem id: conta_id, data, valor e descricao obrigatórios) ou edita (com id manual-…; só o que vier muda) um lançamento de conta manual. Conta do banco não aceita. Sem categoria_id, passa pelas regras. No cartão, a fatura (mês do vencimento) é sugerida pela data e pelo fechamento; mande só se a fatura disser outra. Parcela como está na fatura (n de total); parcela futura não se cria. Só com o ok do Paulo.",
+      inputSchema: {
+        id: z.string().regex(/^manual-/).optional(),
+        conta_id: z.string().uuid().optional().describe("id da conta manual"),
+        data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("AAAA-MM-DD, a da compra"),
+        valor: z.number().refine((v) => v !== 0).optional().describe("em reais; saída negativa (compra), entrada positiva (carga do VR, estorno)"),
+        descricao: z.string().trim().min(1).max(200).optional(),
+        categoria_id: categoriaId.nullable().optional().describe("null = pelas regras"),
+        fatura: mes.nullable().optional().describe("só cartão; null = a sugerida"),
+        parcela: z.number().int().min(1).max(600).nullable().optional(),
+        total_parcelas: z.number().int().min(1).max(600).nullable().optional(),
+      },
+      annotations: TROCA,
+    },
+    ({ id, valor, ...d }) =>
+      tentar(async () => {
+        const corpo = { ...d, valor: valor === undefined ? undefined : Math.round(valor * 100) };
+        if (id === undefined) return enxugar(await chamar<Lancamento>("POST", "/api/lancamentos/manuais", corpo));
+        if (!Object.values(corpo).some((v) => v !== undefined)) throw new Error("Nada para mudar.");
+        return enxugar(await chamar<Lancamento>("PATCH", `/api/lancamentos/manuais/${encodeURIComponent(id)}`, corpo));
+      }),
+  );
+
+  servidor.registerTool(
+    "apagar_lancamento_manual",
+    {
+      description: "Apaga um lançamento de conta manual. Em duas etapas: sem descricao e valor, só devolve o que vai sumir (nada apaga); mostre ao Paulo e, com o ok dele, chame de novo repetindo os dois. Lançamento do banco não se apaga.",
+      inputSchema: {
+        id: z.string().regex(/^manual-/),
+        descricao: z.string().optional().describe("a que a primeira chamada devolveu"),
+        valor: z.number().optional().describe("em reais, com o sinal, como a primeira chamada devolveu"),
+      },
+      annotations: { ...ESCRITA, destructiveHint: true },
+    },
+    (a) =>
+      tentar(async () => {
+        const caminho = `/api/lancamentos/manuais/${encodeURIComponent(a.id)}`;
+        if (a.descricao === undefined || a.valor === undefined) {
+          const l = await ler<Lancamento>(caminho);
+          return { apagado: false, vai_apagar: { descricao: l.descricao, valor: reais(l.valor_centavos), data: l.data, conta: l.conta }, falta: "o ok do Paulo; depois chame de novo com a descrição e o valor" };
+        }
+        await chamar<Ok>("DELETE", `${caminho}?${new URLSearchParams({ descricao: a.descricao, valor: String(Math.round(a.valor * 100)) })}`);
+        return { apagado: true };
+      }),
+  );
+
 
   servidor.registerTool(
     "propor_recorrente",

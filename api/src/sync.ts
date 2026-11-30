@@ -184,13 +184,13 @@ function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos:
   const maisAntigo = lista.reduce((m, t) => (t.date < m ? t.date : m), lista[0].date).slice(0, 10);
   const limite = [de, diasAtras(DIAS_CONFERENCIA), maisAntigo].sort()[2];
   const sumidos = db.prepare(
-    `SELECT id, data, descricao, descricao_original, valor_centavos, parcela, categoria_id, categoria_manual, notas, tags, ignorado, atualizado_em,
+    `SELECT id, data, descricao, descricao_original, valor_centavos, parcela, categoria_id, categoria_manual, paga_conta_id, notas, tags, ignorado, atualizado_em,
        COALESCE(descricao,'') NOT IN (COALESCE(descricao_original,''), COALESCE(json_extract(bruto,'$.description'),'')) AS descricao_editada
      FROM lancamentos
      WHERE conta_id = ? AND data > ? AND bruto IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?))`,
   ).all(contaId, limite, JSON.stringify(lista.map((t) => t.id))) as {
     id: string; data: string; descricao: string; descricao_original: string; valor_centavos: number; parcela: number | null;
-    categoria_id: number | null; categoria_manual: number; notas: string | null; tags: string; ignorado: number; atualizado_em: string | null;
+    categoria_id: number | null; categoria_manual: number; paga_conta_id: string | null; notas: string | null; tags: string; ignorado: number; atualizado_em: string | null;
     descricao_editada: number;
   }[];
   const livres = new Set(lista.map((t) => t.id));
@@ -212,7 +212,7 @@ function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos:
       livres.delete(par.id);
       db.prepare("UPDATE lancamentos SET notas = ?, tags = ?, ignorado = ? WHERE id = ?").run(s.notas, s.tags, s.ignorado, par.id);
       if (s.categoria_manual)
-        db.prepare("UPDATE lancamentos SET categoria_id = ?, categoria_manual = 1, regra_id = NULL WHERE id = ?").run(s.categoria_id, par.id);
+        db.prepare("UPDATE lancamentos SET categoria_id = ?, categoria_manual = 1, regra_id = NULL, paga_conta_id = ? WHERE id = ?").run(s.categoria_id, s.paga_conta_id, par.id);
       if (s.descricao_editada) db.prepare("UPDATE lancamentos SET descricao = ? WHERE id = ?").run(s.descricao, par.id);
     }
     db.prepare("DELETE FROM lancamentos WHERE id = ?").run(s.id);

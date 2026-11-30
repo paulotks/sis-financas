@@ -1,6 +1,6 @@
 // Chamadas da API local. Valores sempre em centavos (saída negativa).
 // O formato das respostas é o da própria API (api/src/tipos.ts): campo renomeado lá vira erro de tipo aqui.
-import type { Analises, Bem, CandidatosAPagamento, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Lancamento, LancamentoEditado } from "../../../api/src/tipos";
+import type { Analises, ApagarContaManual, Bem, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Lancamento, LancamentoEditado } from "../../../api/src/tipos";
 import type { ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio, Posicao, PreviaRegra, Recorrente, Regra, RegraCriada } from "../../../api/src/tipos";
 import type { ResultadoSync, Resumo, Ritmo, Sentido, Sincronizacao, TotaisLancamentos } from "../../../api/src/tipos";
 export type * from "../../../api/src/tipos";
@@ -18,6 +18,27 @@ export interface EdicaoMeta {
   por_mes?: number;
   mes?: string; // o por_mes vale deste mês em diante
   medida?: Pick<Posicao, "origem" | "ref_id"> | null;
+}
+
+export interface EdicaoContaManual {
+  nome?: string;
+  tipo?: "cartao" | "carteira"; // só ao criar
+  pessoa?: "PF" | "PJ";
+  dia_vencimento?: number | null;
+  dia_fechamento?: number | null;
+  comeca_em?: string;
+  texto_pagamento?: string | null;
+}
+/** Valor em centavos com sinal; categoria null = pelas regras; fatura null = a sugerida. */
+export interface EdicaoLancManual {
+  conta_id?: string;
+  data?: string;
+  valor?: number;
+  descricao?: string;
+  categoria_id?: number | null;
+  fatura?: string | null;
+  parcela?: number | null;
+  total_parcelas?: number | null;
 }
 
 /** "parcelas" no lugar de fim: a API grava fim = início + parcelas − 1. */
@@ -76,14 +97,23 @@ export const api = {
   contas: () => req<Contas>("GET", "/api/contas"),
   editarConta: (id: string, d: { apelido?: string | null; pessoa?: "PF" | "PJ"; oculta?: boolean; usa_reservas?: boolean }) =>
     req<ContaLinha>("PATCH", `/api/contas/${id}`, d),
+  criarContaManual: (d: EdicaoContaManual & { nome: string; tipo: "cartao" | "carteira" }) => req<ContaLinha>("POST", "/api/contas/manuais", d),
+  editarContaManual: (id: string, d: EdicaoContaManual) => req<ContaLinha>("PATCH", `/api/contas/manuais/${id}`, d),
+  oQueApagarConta: (id: string) => req<ApagarContaManual>("GET", `/api/contas/manuais/${id}/apagar`),
+  apagarContaManual: (id: string, v: ApagarContaManual) => req<Ok>("DELETE", `/api/contas/manuais/${id}${qs({ lancamentos: v.lancamentos, total: v.total })}`),
+  candidatosDoCartao: (id: string) => req<CandidatosDoCartao>("GET", `/api/contas/manuais/${id}/candidatos`),
 
   meses: () => req<string[]>("GET", "/api/meses"),
   lancamentos: (f: FiltroLancamentos) => req<ListaLancamentos>("GET", `/api/lancamentos${qsLancamentos(f)}`),
   totaisLancamentos: (f: FiltroLancamentos) => req<TotaisLancamentos>("GET", `/api/lancamentos/totais${qsLancamentos(f)}`),
   editarLancamento: (
     id: string,
-    d: { descricao?: string; categoria_id?: number | null; notas?: string | null; tags?: string[]; ignorado?: boolean },
+    d: { descricao?: string; categoria_id?: number | null; notas?: string | null; tags?: string[]; ignorado?: boolean; paga_conta_id?: string | null },
   ) => req<LancamentoEditado>("PATCH", `/api/lancamentos/${encodeURIComponent(id)}`, d),
+  criarLancManual: (d: EdicaoLancManual & { conta_id: string; data: string; valor: number; descricao: string }) => req<Lancamento>("POST", "/api/lancamentos/manuais", d),
+  editarLancManual: (id: string, d: EdicaoLancManual) => req<Lancamento>("PATCH", `/api/lancamentos/manuais/${encodeURIComponent(id)}`, d),
+  apagarLancManual: (l: Pick<Lancamento, "id" | "descricao" | "valor_centavos">) =>
+    req<Ok>("DELETE", `/api/lancamentos/manuais/${encodeURIComponent(l.id)}${qs({ descricao: l.descricao, valor: l.valor_centavos })}`),
 
   comprasDoEstorno: (id: string) => req<Lancamento[]>("GET", `/api/lancamentos/${encodeURIComponent(id)}/compras`),
 
