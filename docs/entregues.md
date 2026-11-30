@@ -5,6 +5,12 @@ O que falta está no [backlog](backlog.md); o mapa de tudo, no [índice](README.
 
 Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ver a skill `backlog` em `.claude/skills/`).
 
+## Itens pequenos do backlog (2026-11-30)
+
+| # | Melhoria | Tam. | Base | Como ficou | Status |
+|---|---|---|---|---|---|
+| 78 | Total da fatura anterior do Cartão B não é gasto | P | regrava categorias | Peça nova `internosSoNoBanco` no adaptador: as duas pernas (o total da fatura anterior e o pagamento por boleto, só no cartão nos dados reais) viram Pagamento de fatura, só com o banco conhecido (nulo não muda). Regra do usuário continua acima: na base do Paulo nada muda | feito (2026-11-30) |
+
 ## Item 82: tipo de loja (MCC) (2026-11-27)
 
 O cartão manda em `creditCardMetadata` o MCC (`payeeMCC`, ramo da loja pela ISO 18245), o final do cartão (`cardNumber`) e a data e hora

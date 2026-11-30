@@ -6,7 +6,7 @@ Comece por aqui. Como mexer nestes arquivos (abrir, especificar, entregar um ite
 
 - **Em andamento:** nada.
 - **Parado esperando um fato:** 12, 65 e 66 esperam a próxima virada de fatura.
-- **Próximo:** o Paulo escolhe entre "Pronto para fazer" (78 primeiro: é dado errado para quem instala do zero) e "Precisa de spec" (84, lançamentos manuais, é o maior buraco).
+- **Próximo:** o Paulo escolhe entre "Pronto para fazer" e "Precisa de spec" (84, lançamentos manuais, é o maior buraco).
 
 ## Arquivos
 

@@ -15,7 +15,6 @@ O que se sabe basta; cabe entre quaisquer outros.
 
 | # | Item | Tam. | Base | Spec | O que já se sabe |
 |---|---|---|---|---|---|
-| 78 | Total da fatura anterior do Cartão B não é gasto | P | regrava categorias | — | Achado no 67: o banco manda o "total da fatura anterior" (−) e o pagamento dele (+) como lançamentos do cartão, sem categoria que os tire do resumo. Na base do Paulo, regras dele já tiram os dois; quem instala do zero vê gasto e entrada a mais. Entra em `internos` do banco, as duas pernas juntas, mas sem valer para banco nulo (hoje `internosDe(null)` vale tudo) |
 | 16 | Bens: nome cortado na tela | P | não | — | Lista em `.bens li` (`styles.css`): a coluna do nome divide espaço com 130px do valor. Não conferido na tela |
 | 19 | Resumo: % categorizada do mês | P | não | — | O "gasto real" já existe: `saidas` exclui transferências. Falta só a % |
 | 18 | Orçamento: sugerir pela média de 3 meses | P | não | — | Menos urgente: o orçamento já foi definido |

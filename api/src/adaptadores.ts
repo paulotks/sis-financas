@@ -42,6 +42,8 @@ interface Adaptador {
    * Salary, Clothing…), então aqui vale a descrição (em minúsculas): ou as duas saem do resumo, ou nenhuma.
    */
   internos?: [RegExp, string][];
+  /** Como `internos`, mas só com o banco já conhecido: peça nova não vale para banco nulo. */
+  internosSoNoBanco?: [RegExp, string][];
   /** O que depende de várias linhas juntas: devolve a categoria das que mudam. Vale acima das regras do usuário. */
   trocas?: (linhas: Linha[], contexto: Contexto) => Map<string, number | null>;
   /** Total da fatura sem o que ela carrega da anterior. `pagamentos` = soma, com sinal, dos lançamentos de Pagamento de fatura dela. */
@@ -53,7 +55,14 @@ interface Adaptador {
 /** Chave: código COMPE. */
 const ADAPTADORES: Record<string, Adaptador> = {
   // "total da fatura anterior" (−) e o pagamento dele (+) vêm como lançamentos da própria fatura: o que não foi pago está dentro do total
-  "104": { nome: "Caixa", totalDaFatura: (total, pagamentos) => total + pagamentos },
+  "104": {
+    nome: "Caixa",
+    totalDaFatura: (total, pagamentos) => total + pagamentos,
+    internosSoNoBanco: [
+      [/^total da fatura anterior\b/, "Pagamento de fatura"],
+      [/^pgto\.boleto registrado\b/, "Pagamento de fatura"],
+    ],
+  },
   // os dois datam as parcelas futuras no dia do fechamento, e elas são da fatura seguinte
   "260": { nome: "Nubank", trocas: pixNoCredito, fechamentoAbreOSeguinte: true },
   "380": { nome: "PicPay", fechamentoAbreOSeguinte: true },
@@ -82,7 +91,10 @@ export function codigoDoBanco(contas: PConta[]) {
 const valeNo = (banco: string | null, codigo: string) => banco === null || banco === codigo;
 
 export const internosDe = (banco: string | null) =>
-  Object.entries(ADAPTADORES).flatMap(([codigo, a]) => (valeNo(banco, codigo) ? (a.internos ?? []) : []));
+  Object.entries(ADAPTADORES).flatMap(([codigo, a]) => [
+    ...(valeNo(banco, codigo) ? (a.internos ?? []) : []),
+    ...(banco === codigo ? (a.internosSoNoBanco ?? []) : []),
+  ]);
 
 export const trocasDe = (linhas: Linha[], contexto: Contexto) =>
   new Map(Object.entries(ADAPTADORES).flatMap(([codigo, a]) => [...(a.trocas?.(linhas.filter((l) => valeNo(l.banco, codigo)), contexto) ?? [])]));

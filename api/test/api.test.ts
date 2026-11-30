@@ -426,6 +426,11 @@ test("as duas pernas do cofrinho e da fatura saem juntas do resumo, seja qual fo
     // em outro banco, com ou sem adaptador, o mesmo texto não é movimento interno
     for (const outro of ["260", "999"]) assert.equal(grupo(descricao, cp, outro), grupo("outra coisa", cp), `${descricao} no ${outro}`);
   }
+  // Caixa: o total da fatura anterior e o pagamento dele, só com o banco conhecido (peça nova não vale para nulo)
+  for (const [descricao, cp] of [["TOTAL DA FATURA ANTERIOR", "Other"], ["PGTO.BOLETO REGISTRADO", "Transfer - Bank Slip"]]) {
+    assert.equal(grupo(descricao, cp, "104"), "transferencia", descricao);
+    for (const outro of [null, "323"]) assert.equal(grupo(descricao, cp, outro), grupo("outra coisa", cp), `${descricao} no ${outro}`);
+  }
   // Pix no crédito: sozinha não sai (tirar só esta perna contaria o gasto em dobro); o teste das três pernas está adiante
   assert.equal(grupo("Valor adicionado na conta por cartão de crédito", "Transfer - Internal"), null);
   // regra do Paulo continua mandando
