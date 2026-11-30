@@ -1,6 +1,8 @@
 # Lote 1: correções rápidas (FEITO em 2026-11-24)
 
-Itens 1, 3, 13, 14, 15, 17 e 20 do [backlog](../backlog.md). Nenhum muda a estrutura do banco. As linhas citadas são de 2026-11-24.
+> Status: **entregue**. Voltar ao [índice](../README.md).
+
+Itens 1, 3, 13, 14, 15, 17 e 20 ([entregues](../entregues.md)). Nenhum muda a estrutura do banco. As linhas citadas são de 2026-11-24.
 
 ## Antes de começar
 
@@ -112,4 +114,4 @@ exigência de o texto estar num lançamento específico. `POST /api/regras` **tr
 ## Pronto quando
 
 `npm run typecheck`, `npm test` e `npm run build` sem erro; telas vistas no navegador; `npm run app:reiniciar`; status trocado no
-[backlog](../backlog.md).
+[entregues](../entregues.md).

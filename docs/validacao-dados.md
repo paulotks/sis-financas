@@ -1,7 +1,7 @@
 # Validação dos dados (2026-11-24, reconferida em 2026-11-25)
 
 Origem: os números do app (Resumo, Orçamento, Alarme, Análises, Recorrentes, Patrimônio) recalculados por fora, sobre uma cópia da base real, só leitura.
-Complementa a revisão de arquitetura do [backlog](backlog.md) (itens 41 a 62), que não usou dados reais. **Para consolidar com ela**: os achados têm
+Complementa a revisão de arquitetura (itens 41 a 62, em [entregues](entregues.md)), que não usou dados reais. **Para consolidar com ela**: os achados têm
 código `V`, não número de backlog, e nada aqui foi implementado.
 
 Mesma regra dos outros docs: **sem nomes de pessoas, saldos, valores, contagens ou datas de lançamentos**. "Cartão A" e "Cartão B" são bancos que não

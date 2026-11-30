@@ -1,6 +1,8 @@
 # Fatia 5: camada de adaptadores (FEITA em 2026-11-25)
 
-Item 63 do [backlog](../backlog.md) (passos 1 e 2), com a conferência do 68. Decidido com o Paulo em 2026-11-25: uma frente por banco, e nome e
+> Status: **entregue**. Voltar ao [índice](../README.md).
+
+Item 63 ([entregues](../entregues.md)) (passos 1 e 2), com a conferência do 68. Decidido com o Paulo em 2026-11-25: uma frente por banco, e nome e
 código do banco podem aparecer no código público.
 
 **Por quê:** o que é peculiar de um banco está espalhado pelo código e vale para todos. As próximas frentes (64 a 67) e as exceções dos avisos (69 e 70)

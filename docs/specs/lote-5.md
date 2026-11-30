@@ -1,6 +1,8 @@
 # Lote 5: recorrentes certas (FEITO em 2026-11-24)
 
-Item 11 do [backlog](../backlog.md), ampliado e dividido em 36 a 40. Decidido com o Paulo em 2026-11-24 (entrevista). Metas (33) fica para o
+> Status: **entregue**. Voltar ao [índice](../README.md).
+
+Item 11 ([entregues](../entregues.md)), ampliado e dividido em 36 a 40. Decidido com o Paulo em 2026-11-24 (entrevista). Metas (33) fica para o
 lote 6 e os gráficos D, F e J (34) depois: o teto "renda − meta" desconta as recorrentes, então elas precisam estar certas antes.
 
 **Por quê:** as recorrentes entram no "pode gastar por dia" e no "já comprometido". Conferido na base: o problema principal não é falso positivo

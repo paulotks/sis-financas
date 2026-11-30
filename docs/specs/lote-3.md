@@ -1,6 +1,8 @@
 # Lote 3: o alarme da renda
 
-Itens 21 a 26 do [backlog](../backlog.md). Decidido com o Paulo em 2026-11-24 (entrevista). A página Análises é o [lote 4](lote-4.md).
+> Status: **entregue**. Voltar ao [índice](../README.md).
+
+Itens 21 a 26 ([entregues](../entregues.md)). Decidido com o Paulo em 2026-11-24 (entrevista). A página Análises é o [lote 4](lote-4.md).
 
 **Por quê:** o Orçamento compara gasto com plano, e ninguém compara plano com renda. Um orçamento quase do tamanho da renda parece
 "em dia" e não guarda nada, e uma renda extra esconde o estouro. O sistema precisa mostrar, sem o usuário procurar, que o mês vai estourar a renda.

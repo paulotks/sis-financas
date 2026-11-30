@@ -1,6 +1,8 @@
 # Lote 6: Metas
 
-Item 33 do [backlog](../backlog.md), fatia 10. Decidido com o Paulo em 2026-11-25 (entrevista). Continua o [lote 3](lote-3.md), que deixou o
+> Status: **entregue**. Voltar ao [índice](../README.md).
+
+Item 33 ([entregues](../entregues.md)), fatia 10. Decidido com o Paulo em 2026-11-25 (entrevista). Continua o [lote 3](lote-3.md), que deixou o
 teto pronto para isto: "quando existir, teto = renda − meta".
 
 **Por quê:** o alarme diz se o gasto cabe na renda, e não se sobra para o que se quer guardar. Um orçamento quase do tamanho da renda fica

@@ -1,6 +1,8 @@
 # Lote 2: números corretos (FEITO em 2026-11-24)
 
-Itens 7, 5, 4 e 2 do [backlog](../backlog.md), **nesta ordem**. Conferido na base em 2026-11-24, só leitura.
+> Status: **entregue**. Voltar ao [índice](../README.md).
+
+Itens 7, 5, 4 e 2 ([entregues](../entregues.md)), **nesta ordem**. Conferido na base em 2026-11-24, só leitura.
 
 7, 5 e 4 em worktree (sem `.env`), com cópia da base (`VACUUM INTO`) e backup em `data/` antes do merge: o 7 tem migração, e o 5 e o 4 regravam
 categorias ou mudam totais de meses passados. Para esses três, comparar o Resumo de todos os meses antes e depois e mostrar ao Paulo.

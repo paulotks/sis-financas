@@ -1,6 +1,8 @@
 # Lote 4: página Análises (FEITO em 2026-11-24)
 
-Itens 27 a 32 do [backlog](../backlog.md). Decidido com o Paulo em 2026-11-24. Só começa com o [lote 3](lote-3.md) no `main`.
+> Status: **entregue**. Voltar ao [índice](../README.md).
+
+Itens 27 a 32 ([entregues](../entregues.md)). Decidido com o Paulo em 2026-11-24. Só começa com o [lote 3](lote-3.md) no `main`.
 
 - **Biblioteca:** Recharts 3 (SVG, aceita React 19, usa as variáveis de cor do tema). Consultar o `context7` antes de usar.
 - **Só PF**, com os mesmos totais do Resumo (`BASE_RESUMO`/`GASTO`). Meses futuros só aparecem no G. Antes do mês inicial, nada.

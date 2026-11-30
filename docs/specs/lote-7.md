@@ -1,6 +1,8 @@
 # Lote 7: Contas do mês
 
-Itens 79, 80 e 81 do [backlog](../backlog.md), fatias 12, 13 e 14, nesta ordem. Decidido com o Paulo em 2026-11-26 (entrevista).
+> Status: **entregue**. Voltar ao [índice](../README.md).
+
+Itens 79, 80 e 81 ([entregues](../entregues.md)), fatias 12, 13 e 14, nesta ordem. Decidido com o Paulo em 2026-11-26 (entrevista).
 
 **Por quê:** o Paulo organizava o mês numa planilha: uma lista com tudo que sai da conta (contas da casa, assinaturas, a fatura de cada cartão,
 parcelas), cada uma com um valor e uma marca de "pago". Em cima, renda −

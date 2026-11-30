@@ -137,7 +137,7 @@ web/src/
 - O banco de verdade está no começo de `bankData.transferNumber` das contas `BANK` (`<compe>/<agência>/<conta>`; o conector é sempre MeuPluggy e o cartão não tem). Pode vir sem o código, e um item pode juntar duas instituições do mesmo grupo: aí `codigoDoBanco` não decide.
 - Cofrinhos e caixinhas vêm em `bankData.reservedBalances` de `GET /accounts`, fora do `balance` e de `/investments` (conferido em 2026-11-25). A lista só vem quando `hasReservedBalance` é `true`; `false` = esvaziou; o resto = o banco não informou (manter o último). Banco pode informar uma sobra de centavos que o dono nem considera caixinha: por isso a pergunta por conta. No extrato do Mercado Pago vêm em par (+X/−X); no do Nubank, guardar e tirar não dá para identificar.
 - O ambiente de nuvem do Claude (Cowork) **não alcança** api.pluggy.ai. Teste real só no PC do Paulo. Para testes automatizados, use um servidor falso via `PLUGGY_API_URL`.
-- Cartões **fora** do Open Finance precisarão de lançamento manual (próxima fase).
+- Cartões **fora** do Open Finance precisarão de lançamento manual (item 84 do backlog).
 
 ## Ferramentas MCP do projeto (usar sempre que necessário)
 
@@ -159,16 +159,9 @@ Se um dos dois estiver fora do ar, diga isso ao Paulo e siga com a documentaçã
 - Tem as regras de categoria e o catálogo de assinaturas. Plano: importar **só regras e assinaturas** para cá, por um script opcional e explícito. O histórico de lançamentos fica lá.
 - Este projeto nunca escreve na `financeiro.db`.
 
-## Próximas fases
+## Backlog e specs
 
-**Em andamento: melhorias do [`docs/backlog.md`](docs/backlog.md)** (lotes 1 a 6 feitos; o que vem agora está em "Ordem e fatias"), com specs em `docs/specs/`. Leia a spec do lote antes de implementar e atualize o status no mesmo commit. Nos `docs/`, só padrões (ver Regras de segurança).
-
-1. ~~Conectar bancos e sincronizar; lançamentos editáveis; categorias e regras; resumo do mês~~ (feito em 2026-11-23)
-2. ~~Orçamento mensal (planejado × realizado)~~ (feito em 2026-11-23)
-3. Faturas e parcelas futuras (projeção)
-4. ~~Assinaturas recorrentes~~ (feito em 2026-11-23, com patrimônio líquido e Resumo novo)
-5. Lançamentos manuais (cartões sem Open Finance, dinheiro)
-6. Importar regras e assinaturas do sistema antigo
+O que falta, o que foi entregue e as specs ficam em `docs/` (índice: [`docs/README.md`](docs/README.md)). **Para qualquer coisa do backlog** (o que falta, anotar item, escrever spec, implementar, fechar item), **use a skill `backlog`**: o passo a passo está nela, e este arquivo não lista tarefas. Nos `docs/`, só padrões (ver Regras de segurança).
 
 O Paulo não gostou do front antigo por **navegação** e **pouca edição na tela**. Priorize editar direto na tabela/cartão e o menu lateral simples.
 

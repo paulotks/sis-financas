@@ -1,6 +1,8 @@
 # Fatia 6: avisos de dado que falta (FEITA em 2026-11-25)
 
-Itens 71, 67, 70 e 69 do [backlog](../backlog.md), nesta ordem. Origem: V1, V2 e V5 da [validação](../validacao-dados.md).
+> Status: **entregue**. Voltar ao [índice](../README.md).
+
+Itens 71, 67, 70 e 69 ([entregues](../entregues.md)), nesta ordem. Origem: V1, V2 e V5 da [validação](../validacao-dados.md).
 
 **Por quê:** os cálculos estão certos, mas o dado dos cartões chega faltando ou atrasado e ninguém é avisado.
 **Regra de todos:** é aviso. **Nada aqui soma** em gasto, projeção, nível, orçamento ou patrimônio, e nenhuma categoria muda. O que falta não é inventado.
