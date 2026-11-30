@@ -9,6 +9,7 @@ Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ve
 
 | # | Melhoria | Tam. | Base | Como ficou | Status |
 |---|---|---|---|---|---|
+| 19 | Resumo: % categorizada do mês | P | não | Na faixa dos pendentes: quanto do gasto do mês já tem categoria (arredondado para baixo, nunca 100% com pendente). Só na tela: o MCP já dá o sem categoria em `por_categoria` | feito (2026-11-30) |
 | 16 | Bens: nome cortado na tela | P | não | O nome ocupa a linha inteira da lista (cabem as 60 letras); valor e botão ficam embaixo. Conferido no navegador | feito (2026-11-30) |
 | 78 | Total da fatura anterior do Cartão B não é gasto | P | regrava categorias | Peça nova `internosSoNoBanco` no adaptador: as duas pernas (o total da fatura anterior e o pagamento por boleto, só no cartão nos dados reais) viram Pagamento de fatura, só com o banco conhecido (nulo não muda). Regra do usuário continua acima: na base do Paulo nada muda | feito (2026-11-30) |
 

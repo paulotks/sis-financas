@@ -50,7 +50,10 @@ export default function Resumo() {
 
       {!!d?.pendentes && (
         <Link className="faixa" to={filtro("&pendentes=1")}>
-          <span><span className="alerta">●</span> {d.pendentes} lançamento(s) sem categoria</span>
+          <span>
+            <span className="alerta">●</span> {d.pendentes} lançamento(s) sem categoria
+            {d.saidas > 0 && <span className="mudo"> · {Math.floor((1 - (d.porCategoria.find((c) => c.categoria_id === null)?.total ?? 0) / d.saidas) * 100)}% do gasto categorizado</span>}
+          </span>
           <span className="mudo">categorizar →</span>
         </Link>
       )}
