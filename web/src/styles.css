@@ -249,7 +249,10 @@ code { font-size: var(--fs-2); color: var(--texto-2); }
 .patrimonio details { margin-block: 14px; }
 .patrimonio details .tabela { min-width: 0; }
 .bens { list-style: none; margin: 10px 0; padding: 0; }
-.bens li { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; gap: 6px; align-items: center; border-bottom: 1px solid var(--borda); padding: 4px 0; }
+/* o painel é estreito: o nome ganha a linha inteira (60 letras cabem), valor e botão ficam embaixo */
+.bens li { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; gap: 2px 6px; align-items: center; border-bottom: 1px solid var(--borda); padding: 4px 0; }
+.bens li > :first-child { grid-column: 1 / -1; }
+.bens li > :nth-child(2) { grid-column: 2; }
 .patrimonio .linha-form .campo { min-width: 0; flex: 1; }
 .campo[aria-invalid="true"] { border-color: var(--neg); }
 
