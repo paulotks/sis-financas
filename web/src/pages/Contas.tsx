@@ -167,7 +167,7 @@ function CartaoConta({ c, reservado, onEditar }: { c: Conta; reservado: number; 
       {manual ? (
         <>
           <small className="mudo">{credito ? "Cartão" : "Carteira"} manual, fora do Open Finance · não entra no patrimônio</small>
-          {credito && <DadosDoCartaoManual c={c} />}
+          {credito ? <DadosDoCartaoManual c={c} /> : <strong className={(c.saldo_lancado_centavos ?? 0) < 0 ? "neg" : ""}>{dinheiro(c.saldo_lancado_centavos)}</strong>}
         </>
       ) : (
         <>

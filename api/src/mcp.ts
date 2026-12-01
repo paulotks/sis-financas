@@ -561,7 +561,7 @@ export function criarServidor(base: string) {
 
   servidor.registerTool(
     "contas",
-    { description: "Contas, cartões, investimentos e cofrinhos com saldo, limite e vencimento. Em cartão, saldo = limite usado, e vêm também o que o limite já conta e ainda não apareceu e as faturas com lançamento faltando. manual: true = conta manual (cartão ou carteira fora do Open Finance), sem saldo.", inputSchema: { pessoa }, annotations: LEITURA },
+    { description: "Contas, cartões, investimentos e cofrinhos com saldo, limite e vencimento. Em cartão, saldo = limite usado, e vêm também o que o limite já conta e ainda não apareceu e as faturas com lançamento faltando. manual: true = conta manual (cartão ou carteira fora do Open Finance), sem saldo; na carteira, saldo_lancado = entradas − saídas lançadas (fora do patrimônio).", inputSchema: { pessoa }, annotations: LEITURA },
     (a) =>
       tentar(async () => {
         const { contas, investimentos } = await ler<Contas>("/api/contas");
@@ -576,7 +576,7 @@ export function criarServidor(base: string) {
               manual: true,
               ...(c.tipo === "CREDIT"
                 ? { dia_vencimento: c.dia_vencimento, dia_fechamento: c.dia_fechamento, comeca_em: c.comeca_em, texto_pagamento: c.texto_pagamento }
-                : { carteira: true }),
+                : { carteira: true, saldo_lancado: reais(c.saldo_lancado_centavos) }),
             }),
             ...(c.faltas && {
               ainda_nao_apareceu_ate: reais(c.faltas.nao_apareceu),

@@ -120,6 +120,7 @@ export interface Conta extends ContaLinha {
   imagem_url: string | null;
   ultimo_sync: string | null;
   faltas: Faltas | null; // só cartão
+  saldo_lancado_centavos: number | null; // só carteira manual: entradas − saídas lançadas (não entra no patrimônio)
 }
 
 /** `bruto` (o que o banco mandou) não sai no MCP. */

@@ -127,7 +127,9 @@ app.get("/api/contas", async (): Promise<Contas> => {
   const faltas = faltasDosCartoes(diaDeHoje());
   return {
     contas: (db.prepare(
-      `SELECT ct.*, cx.conector, cx.imagem_url, cx.ultimo_sync
+      `SELECT ct.*, cx.conector, cx.imagem_url, cx.ultimo_sync,
+         CASE WHEN ct.item_id IS NULL AND ct.tipo <> 'CREDIT'
+           THEN (SELECT COALESCE(SUM(l.valor_centavos), 0) FROM lancamentos l WHERE l.conta_id = ct.id AND ${SOMA}) END AS saldo_lancado_centavos
        FROM contas ct LEFT JOIN conexoes cx ON cx.item_id = ct.item_id
        ORDER BY ct.pessoa, ct.tipo, COALESCE(ct.apelido, ct.nome)`,
     ).all() as unknown as Omit<Conta, "faltas">[]).map((c) => ({ ...c, faltas: faltas.get(c.id) ?? null })),
