@@ -120,6 +120,7 @@ code { font-size: var(--fs-2); color: var(--texto-2); }
 
 /* tabela */
 .tabela-wrap { border: 1px solid var(--borda); border-radius: var(--raio); overflow-x: auto; }
+.tabela-wrap + .tabela-wrap { margin-top: var(--esp-5); }
 .tabela { min-width: 640px; }
 .tabela.estreita { min-width: 0; } /* poucas colunas: cabe no celular sem rolar */
 .painel { overflow-x: auto; }
@@ -354,8 +355,10 @@ input.dia { width: 52px; }
 .recorrentes .c-ult { width: 90px; }
 .recorrentes .c-valor { width: 120px; }
 .recorrentes .c-acoes { width: 210px; }
+.tabela.orcamento { table-layout: fixed; } /* larguras iguais nas duas tabelas (renda e gastos), para as colunas alinharem */
 .orcamento .c-plan { width: 150px; }
-.orcamento .c-gasto, .orcamento .c-resta { width: 130px; }
+.orcamento .c-gasto { width: 130px; }
+.orcamento .c-resta { width: 180px; }
 .orcamento .c-prog { width: 28%; }
 .conexoes .c-acoes { width: 220px; }
 .conexoes code { overflow-wrap: anywhere; }
@@ -524,7 +527,7 @@ input.dia { width: 52px; }
   .recorrentes .acoes-linha { justify-content: flex-start; flex-wrap: wrap; }
   .recorrentes .sub { padding: 0; }
   /* orçamento: categoria, planejado (editável), gasto e o %; o "resta" sai */
-  .tabela.orcamento { min-width: 0; }
+  .tabela.orcamento { min-width: 0; table-layout: auto; }
   .orcamento .c-resta, .orcamento tr > :nth-child(4) { display: none; }
   .orcamento .c-plan { width: 108px; }
   .orcamento .c-gasto { width: auto; }

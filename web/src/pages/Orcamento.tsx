@@ -71,11 +71,28 @@ export default function Orcamento() {
         O valor apagado no campo vazio é o normal da categoria (mediana dos 3 últimos meses): só sugestão, não conta como planejado.
       </p>
 
+      {q.data && (
+        <div className="tabela-wrap">
+          <table className="tabela orcamento">
+            <thead>
+              <tr>
+                <th>Renda</th>
+                <th className="c-plan num">Esperada</th>
+                <th className="c-gasto num">Entrou</th>
+                <th className="c-resta num">Diferença</th>
+                <th className="c-prog" />
+              </tr>
+            </thead>
+            <Renda d={q.data} mes={mes} onSalvar={(categoria_id, valor_centavos) => salvar.mutate({ mes, categoria_id, valor_centavos })} />
+          </table>
+        </div>
+      )}
+
       <div className="tabela-wrap">
         <table className="tabela orcamento">
           <thead>
             <tr>
-              <th>Categoria</th>
+              <th>Gastos</th>
               <th className="c-plan num">Planejado</th>
               <th className="c-gasto num">Gasto</th>
               <th className="c-resta num">Resta</th>
@@ -83,7 +100,6 @@ export default function Orcamento() {
             </tr>
           </thead>
           {q.isLoading && <tbody><tr><td colSpan={5} className="vazio">Carregando…</td></tr></tbody>}
-          {q.data && <Renda d={q.data} mes={mes} onSalvar={(categoria_id, valor_centavos) => salvar.mutate({ mes, categoria_id, valor_centavos })} />}
           {(Object.keys(GRUPOS) as Categoria["grupo"][]).map((g) => {
             const doGrupo = linhas.filter((l) => l.grupo === g);
             if (!doGrupo.length) return null;
@@ -132,10 +148,9 @@ function Renda({ d, mes, onSalvar }: { d: DadosOrcamento; mes: string; onSalvar:
   return (
     <tbody>
       <tr className="grupo">
-        <th scope="rowgroup">Renda: esperada × o que entrou</th>
-        {/* o cabeçalho diz Planejado/Gasto: aqui é renda, então cada coluna diz o que é */}
-        <td className="num"><small className="mudo">esperada </small>{dinheiro(d.renda_esperada)}</td>
-        <td className="num"><small className="mudo">entrou </small>{dinheiro(entrou)}</td>
+        <th scope="rowgroup">Total</th>
+        <td className="num">{dinheiro(d.renda_esperada)}</td>
+        <td className="num">{dinheiro(entrou)}</td>
         <td className="num">{d.renda_esperada !== null && diferenca(d.renda_esperada, entrou)}</td>
         <td />
       </tr>
