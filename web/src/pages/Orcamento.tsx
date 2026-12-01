@@ -144,7 +144,7 @@ export default function Orcamento() {
 function Renda({ d, mes, onSalvar }: { d: DadosOrcamento; mes: string; onSalvar: (categoria_id: number, centavos: number) => void }) {
   const entrou = d.renda.reduce((s, l) => s + l.recebido, 0) + d.entradas_sem_categoria;
   const diferenca = (esperado: number, recebido: number) =>
-    recebido >= esperado ? <span className="pos">+{dinheiro(recebido - esperado)}</span> : <span className="mudo">faltam {dinheiro(esperado - recebido)}</span>;
+    recebido >= esperado ? <span className="pos">+{dinheiro(recebido - esperado)}</span> : <span className="mudo">{dinheiro(recebido - esperado)}</span>;
   return (
     <tbody>
       <tr className="grupo">
