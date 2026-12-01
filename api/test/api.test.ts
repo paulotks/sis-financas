@@ -2996,7 +2996,9 @@ test("conta manual: pagamento vinculado do começa em em diante, lançamentos qu
   novoLanc(banco, dia(-30), -15000, null, { descricao_original: pix });
   novoLanc(conectado, dia(-10), -15000, null, { descricao_original: pix });
   const cands = (await chamar("GET", `/api/contas/manuais/${c.id}/candidatos`)).d;
-  assert.deepEqual(cands.map((x: any) => [x.descricao, x.parecido, x.casa]).slice(0, 2), [[pix, true, true], ["Mercado Qualquer", false, false]]);
+  // pelo nome, não pela posição: outros testes gravam no dia 1 do mês, que no começo do mês é mais novo que dia(-20)
+  assert.deepEqual([cands[0], cands.find((x: any) => x.descricao === "Mercado Qualquer")].map((x: any) => [x.descricao, x.parecido, x.casa]),
+    [[pix, true, true], ["Mercado Qualquer", false, false]]);
   assert.equal((await chamar("GET", `/api/contas/manuais/${carteira.id}/candidatos`)).status, 400);
 
   // MCP: cria, lança, edita e apaga em duas etapas; marca avulsa por categorizar_lancamento
