@@ -67,7 +67,8 @@ as cobranças da série (`id`, `data`, `valor`, já com as de data futura). `sit
   vazio, e a distância real varia de uns 5 a uns 11 dias por banco). Um lançamento ou uma parcela prevista cai no primeiro ciclo cujo fechamento é ≥ a
   data dele; com `fatura_id` de fatura conhecida, vale a fatura dele.
   - **O dia do fechamento** é do próprio ciclo, menos no banco com a peça `fechamentoAbreOSeguinte` do adaptador (Nubank e Cartão A): lá o que tem a
-    data do fechamento é da fatura seguinte, e é nesse dia que eles datam as parcelas futuras (conferido nos lançamentos ligados a fatura).
+    data do fechamento é da fatura seguinte, e é nesse dia que eles datam as parcelas futuras (conferido nos lançamentos ligados a fatura). No Nubank,
+    a compra da véspera (data de Brasília) também (item 86, peça `diaNaFatura`).
   - **Fatura fechada** de um cartão que liga os lançamentos à fatura tem só os ligados: o total do banco bate com eles, e o lançamento sem ligação
     daquele período não é dela. Parcela prevista e recorrente do cartão que ainda vem só entram em fatura sem o total do banco.
 - **Pago** = soma dos lançamentos no cartão com a categoria Pagamento de fatura, positivos, até hoje, depois do fechamento dela e até o

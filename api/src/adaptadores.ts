@@ -52,6 +52,11 @@ interface Adaptador {
   totalDaFatura?: (total: number, pagamentos: number) => number;
   /** O dia de `billClosingDate` já é do ciclo seguinte: o que tem essa data (compra, parcela futura, pagamento) é da próxima fatura. */
   fechamentoAbreOSeguinte?: true;
+  /**
+   * O dia que põe a compra (saída) num ciclo, quando não é a `data` (ex.: o banco corta antes do `billClosingDate`). `momento` = `date` do
+   * bruto (UTC); nulo na data projetada, que não tem hora.
+   */
+  diaNaFatura?: (data: string, momento: string | null | undefined) => string;
 }
 
 /** Chave: código COMPE. */
@@ -66,7 +71,13 @@ const ADAPTADORES: Record<string, Adaptador> = {
     ],
   },
   // os dois datam as parcelas futuras no dia do fechamento, e elas são da fatura seguinte
-  "260": { nome: "Nubank", trocas: pixNoCredito, fechamentoAbreOSeguinte: true },
+  // o Nubank corta na véspera do billClosingDate, pela data de Brasília: a compra desse dia já é da fatura seguinte (conferido no histórico)
+  "260": {
+    nome: "Nubank",
+    trocas: pixNoCredito,
+    fechamentoAbreOSeguinte: true,
+    diaNaFatura: (data, momento) => diaSeguinte(momento ? diaEmBrasilia(momento, data) : data),
+  },
   "380": { nome: "PicPay", fechamentoAbreOSeguinte: true },
   "323": {
     nome: "Mercado Pago",
@@ -107,6 +118,18 @@ export const totalDaFatura = (banco: string | null, total: number, pagamentos: n
 
 /** Banco sem a peça, ou que ainda não se sabe: o dia do fechamento é do próprio ciclo. */
 export const fechamentoAbreOSeguinte = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.fechamentoAbreOSeguinte;
+
+/** Banco sem a peça, ou que ainda não se sabe: o dia que decide a fatura é a `data` do lançamento. */
+export const diaNaFatura = (banco: string | null): NonNullable<Adaptador["diaNaFatura"]> =>
+  ADAPTADORES[banco ?? ""]?.diaNaFatura ?? ((data) => data);
+
+/** A data em Brasília (UTC−3, sem horário de verão desde 2019). Meia-noite em UTC ou em Brasília é só a data: o banco não mandou a hora. */
+function diaEmBrasilia(utc: string, senao: string) {
+  if (/T0[03]:00:00(\.0+)?Z$/.test(utc)) return utc.slice(0, 10);
+  const ms = Date.parse(utc);
+  return Number.isNaN(ms) ? senao : new Date(ms - 3 * 3600_000).toISOString().slice(0, 10);
+}
+const diaSeguinte = (dia: string) => new Date(Date.parse(dia) + 86_400_000).toISOString().slice(0, 10);
 
 /**
  * Pix no crédito do Nubank: (1) +X entra na conta, (2) o Pix de −X sai dela e (3) o cartão cobra X mais a tarifa. O gasto é a (3), então

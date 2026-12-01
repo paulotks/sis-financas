@@ -113,7 +113,7 @@ web/src/
   conta à mão, recorrente que sai de conta (a do cartão está na fatura; ignorada nunca) ou a fatura de um cartão (conectado ou manual). Valor da fatura = o **total do banco** (o que ele cobra, já com o
   que ficou da anterior; `totalDaFatura` é só do aviso 70); sem o total, estimada. Pago = Pagamento de fatura positivo no lado do cartão, pela
   **janela de datas** (do fechamento dela ao da seguinte), nunca pelo `fatura_id`. Atrasada = vencimento antes de `ultimoDiaComDado`. Não paga com
-  a seguinte já fechada = "foi para a fatura seguinte". O dia do fechamento é do próprio ciclo, menos no banco com `fechamentoAbreOSeguinte`.
+  a seguinte já fechada = "foi para a fatura seguinte". O dia do fechamento é do próprio ciclo, menos no banco com `fechamentoAbreOSeguinte`; o dia da compra (saída) é o do adaptador (`diaNaFatura`: no Nubank, a véspera do fechamento pela data de Brasília já é da seguinte), senão a `data`.
   A única ação que mexe em total é Confirmar/Ignorar sugestão, o mesmo `PUT /api/recorrentes` da página Recorrentes.
   **Conta à mão** (tabelas `compromissos` e `compromissos_pagos`): vale de `inicio` a `fim`; o pagamento é achado **a cada leitura**, sem guardar id:
   saída de conta PF que não é cartão, com os filtros de `NO_RESUMO`, no mês e até hoje, cujo `nomeDe(chaveDe(descricao_original))` contém o `texto`

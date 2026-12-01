@@ -2518,6 +2518,15 @@ test("contas do mês: fatura paga, parcial, a pagar, atrasada, que foi para a se
   const noFechamento = [lanc("2031-06-03", -1100), lanc("2031-07-03", -2200)]; // o fechamento de julho repete a distância da última (9 dias)
   assert.deepEqual([ver("2031-07", noFechamento)[0].comprometido, ver("2031-07", noFechamento, { banco: "260" })[0].comprometido], [2200, 1100]);
   assert.deepEqual([fechamentoAbreOSeguinte("260"), fechamentoAbreOSeguinte("380"), fechamentoAbreOSeguinte("323"), fechamentoAbreOSeguinte(null)], [true, true, false, false]);
+  // o Nubank corta na véspera do fechamento, pela data de Brasília (o de julho é 03/07)
+  const vespera = [
+    lanc("2031-07-02", -100, { momento: "2031-07-02T14:00:00.001Z" }), // 11h da véspera: agosto
+    lanc("2031-07-02", -200, { momento: "2031-07-02T02:30:00.001Z" }), // 23h30 de 01/07 em Brasília: julho
+    lanc("2031-07-03", -400, { momento: "2031-07-03T03:00:00.000Z" }), // parcela futura no dia do fechamento, sem hora: agosto
+    lanc("2031-07-02", 50, { momento: "2031-07-02T14:00:00.001Z" }), // estorno da véspera: fica pela data (julho)
+  ];
+  const comp = (mes: string, banco: string | null) => ver(mes, vespera, { banco })[0].comprometido;
+  assert.deepEqual([comp("2031-07", "260"), comp("2031-08", "260"), comp("2031-07", "380"), comp("2031-07", null)], [150, 500, 250, 650]);
 
   // mês que passou sem a fatura do banco: com pagamento, paga pelo que se pagou; sem, não aparece (nunca estimativa)
   const semAbril = faturas.filter((f) => f.id !== "k4");

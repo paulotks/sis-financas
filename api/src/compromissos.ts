@@ -3,7 +3,7 @@
  * soma em Resumo, Orçamento, alarme, Análises, metas ou patrimônio. Uma linha por conta cadastrada à mão, por recorrente que sai de conta e
  * por fatura de cartão PF visível; o que é pago no cartão está dentro da fatura. As funções puras montam um mês: a aba Ano chama as mesmas.
  */
-import { fechamentoAbreOSeguinte } from "./adaptadores.js";
+import { diaNaFatura, fechamentoAbreOSeguinte } from "./adaptadores.js";
 import { db } from "./db.js";
 import { menosDias, previstas, type Prevista } from "./faltas.js";
 import { chaveDe, deveCobrar, nomeDe, type Recorrente } from "./recorrentes.js";
@@ -112,6 +112,7 @@ export interface LancadoNoCartao {
   descricao: string;
   parcela: number | null;
   total_parcelas: number | null;
+  momento?: string | null; // `date` do bruto (UTC): o adaptador pode precisar da hora para achar o ciclo
 }
 interface Ciclo {
   vencimento: string;
@@ -144,7 +145,8 @@ function ciclosDoCartao(faturas: FaturaDoBanco[], vencimentoDoCartao: string | n
 /**
  * A fatura do cartão que vence no mês. Pago = Pagamento de fatura positivo no lado do cartão, depois do fechamento dela e até o da seguinte
  * (o boleto pode vir ligado à fatura seguinte: vale a data, não o `fatura_id`). Lançamento cai no ciclo da fatura dele ou, sem ela, no
- * primeiro que fecha no dia dele ou depois; no banco em que o dia do fechamento abre o ciclo seguinte, no primeiro que fecha depois dele.
+ * primeiro que fecha no dia dele ou depois; no banco em que o dia do fechamento abre o ciclo seguinte, no primeiro que fecha depois dele. O
+ * "dia dele" é o que o adaptador diz (`diaNaFatura`), senão a data.
  * A fatura fechada de um cartão que liga os lançamentos a ela tem só os ligados: o total do banco bate com eles.
  */
 export function faturasDoCartao(
@@ -166,6 +168,8 @@ export function faturasDoCartao(
   const seguinteNoFechamento = fechamentoAbreOSeguinte(cartao.banco);
   /** Dentro do ciclo que vai do fechamento `de` ao `ate`. */
   const entre = (data: string, de: string, ate: string) => (seguinteNoFechamento ? data >= de && data < ate : data > de && data <= ate);
+  // o corte do adaptador foi conferido só em compras: crédito e pagamento ficam pela data
+  const naFatura = diaNaFatura(cartao.banco), dia = (l: LancadoNoCartao) => (l.valor < 0 ? naFatura(l.data, l.momento) : l.data);
   const lancadosPorId = new Map(lancados.map((l) => [l.id, l]));
   const recorrenteDe = new Map(recorrentes.filter((r) => r.status !== "ignorada").flatMap((r) => r.cobrancas.map((c) => [c.id, r] as const)));
   const doCartao = recorrentes.filter((r) => r.cartao && r.conta_id === cartao.id && deveCobrar(r));
@@ -180,10 +184,10 @@ export function faturasDoCartao(
 
     // o que está (ou vai estar) nela
     const dela = lancados.filter((l) => !l.pagamento &&
-      (l.fatura_id && conhecidas.has(l.fatura_id) ? l.fatura_id === c.fatura?.id : (!liga || !fechada) && entre(l.data, anterior.fechamento, c.fechamento)));
+      (l.fatura_id && conhecidas.has(l.fatura_id) ? l.fatura_id === c.fatura?.id : (!liga || !fechada) && entre(dia(l), anterior.fechamento, c.fechamento)));
     const previstasDela = fechada ? [] : futuras.flatMap((p) => {
       const u = lancadosPorId.get(p.ultima)!, data = diaEm(p.mes, u.data);
-      if (!entre(data, anterior.fechamento, c.fechamento)) return [];
+      if (!entre(naFatura(data, null), anterior.fechamento, c.fechamento)) return [];
       const n = futuras.filter((x) => x.ultima === p.ultima && x.mes <= p.mes).length; // a k-ésima prevista da compra
       return [{ descricao: semParcela(u.descricao), parcela: u.parcela! + n, total: u.total_parcelas!, valor: p.valor, prevista: true }];
     });
@@ -195,7 +199,7 @@ export function faturasDoCartao(
     const aVir = fechada ? [] : doCartao.flatMap((r) => {
       const base = r.cobrancas.at(-1)!.data;
       // as que ainda não estão lançadas: a_lancar e as seguintes, no dia da última cobrança
-      const datas = Array.from({ length: 13 }, (_, k) => diaEm(somarMes(base.slice(0, 7), k + 1), base)).filter((d) => entre(d, anterior.fechamento, c.fechamento));
+      const datas = Array.from({ length: 13 }, (_, k) => diaEm(somarMes(base.slice(0, 7), k + 1), base)).filter((d) => entre(naFatura(d, null), anterior.fechamento, c.fechamento));
       return datas.map(() => ({ nome: r.descricao, valor: r.valor, prevista: true }));
     });
     const recorrentesDela = [...[...lancadasRec].map(([r, valor]) => ({ nome: r.descricao, valor, prevista: false })), ...aVir];
@@ -344,7 +348,8 @@ export function compromissosDoMes(mes: string, hoje: string, recorrentes = lista
   ).all() as unknown as (FaturaDoBanco & { conta_id: string })[];
   const lancados = db.prepare(
     `SELECT l.id, l.conta_id, l.data, l.valor_centavos AS valor, l.fatura_id, cat.nome IS 'Pagamento de fatura' AS pagamento,
-            COALESCE(l.descricao, l.descricao_original, '') AS descricao, l.parcela, l.total_parcelas
+            COALESCE(l.descricao, l.descricao_original, '') AS descricao, l.parcela, l.total_parcelas,
+            json_extract(l.bruto, '$.date') AS momento
      FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id LEFT JOIN categorias cat ON cat.id = l.categoria_id
      WHERE ct.tipo = 'CREDIT' AND ct.pessoa = 'PF' AND ct.oculta = 0 AND l.status IS NOT 'REMOVIDO' ORDER BY l.data`,
   ).all() as unknown as (LancadoNoCartao & { conta_id: string })[]; // ignorado entra: continua na fatura

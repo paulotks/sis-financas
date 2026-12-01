@@ -5,6 +5,22 @@ O que falta está no [backlog](backlog.md); o mapa de tudo, no [índice](README.
 
 Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ver a skill `backlog` em `.claude/skills/`).
 
+## Item 86: corte da fatura do Nubank (2026-12-01)
+
+Achado ao conferir a primeira virada de fatura do Nubank contra o PDF do banco (todas as linhas e o total bateram; o 12 continua esperando
+a Pluggy mandar a fatura fechada).
+
+- **O que era:** o Nubank corta na **véspera** do `billClosingDate`, pela data de Brasília: a compra desse dia já vai para a fatura
+  seguinte. Contas do mês cortava no próprio dia do fechamento (`fechamentoAbreOSeguinte`), e a estimativa da fatura aberta, antes de o banco
+  mandar o total, perdia as compras da véspera (ficavam na fatura já fechada, que só conta as ligadas).
+- **Como ficou:** peça nova `diaNaFatura` no adaptador ([adaptadores](specs/adaptadores.md)): o dia que põe o lançamento num ciclo. No Nubank
+  é o dia seguinte à data de Brasília do `date` do bruto (sem hora, a própria data). Contas do mês usa só em saídas (compras, parcelas
+  previstas e recorrentes a vir); estorno e pagamento ficam pela data: no histórico, o estorno da véspera ficou na fatura que fechava, e
+  pagamento perto do corte não houve. Banco sem a peça ou nulo: a `data`, como antes. Não muda gasto, orçamento, alarme nem patrimônio.
+- Conferido no histórico da base (só leitura): o critério acerta quase todas as linhas que o banco ligou a uma fatura; as poucas que sobram
+  foram registradas pelo banco dias depois da compra, e nenhum corte resolve. Na cópia, a estimativa da fatura aberta subiu exatamente o
+  que somam as compras da véspera. De fora: o banco do Cartão A (mesma peça `fechamentoAbreOSeguinte`) espera a fatura dele para conferir.
+
 ## Lote 8: lançamentos manuais, item 84 (2026-11-30)
 
 Spec: [lote-8](specs/lote-8.md). Para o que não vem pelo Open Finance: cartão fora dele, vale-alimentação ou refeição.
