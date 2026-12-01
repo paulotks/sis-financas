@@ -25,7 +25,6 @@ Nada agora: o próximo sai de "Precisa de spec".
 | 64 | Frente Nubank | M | regrava categorias | `#precisa-spec` (base: [adaptadores](specs/adaptadores.md)) | Já existe: Pix no crédito (54). Entra: caixinha sem nome (62). Exceções do 70: as últimas parcelas de compra antecipada não vêm. Extrato da caixinha conferido: guardar não aparece com nome nenhum, e só há candidatas a retirada, entradas "Transferência Recebida" sem pagador (`operationType` `OUTROS`), que podem ser outra coisa. Sem como distinguir, não entra em `internos`; quem reconhecer marca à mão |
 | 6 | Regra põe tag (custo de um evento, sem mudar a categoria) | M | migração | `#precisa-spec` | `lancamentos.tags` já existe; falta em `regras` e o que fazer ao apagar a regra |
 | 34 | Análises D, F e J: cada R$ 100 da renda, mapa de calor categoria × mês, patrimônio e dívida no tempo | M | não | `#precisa-spec` (base: [lote 4](specs/lote-4.md)) | O J precisa de mais dias em `saldos_diarios` (ver 60) |
-| 83 | MCC sugere categoria (pendente sem regra nem categoria da Pluggy) | M | não | `#precisa-spec` | O 82 já grava o `mcc`. O MCC é do lojista: marketplace e intermediador de pagamento enganam; seria sugestão, nunca acima de regra |
 
 ## 3. Esperando um fato
 
@@ -45,6 +44,7 @@ Ideias que só valem se o que já existe não bastar.
 |---|---|---|---|---|
 | 8 | Contatos: nome → categoria por direção | G | migração | Só se a regra por sentido e conta (7) não bastar |
 | 89 | Alarme conta a recorrente do pagamento do cartão manual até ela parar | P | não | Só se os 45 dias depois do "começa em" incomodarem ([contas-cartao-manual](specs/contas-cartao-manual.md)) |
+| 83 | MCC sugere categoria (compra de cartão pendente, sem regra nem categoria da Pluggy) | M | não | Quando aparecer compra de cartão pendente com `mcc` (ex.: a Pluggy mandar `category: null` em compra nova). Conferido em 2026-12-01: nenhum pendente é de cartão (todos de conta, sem MCC). Seria sugestão, nunca acima de regra: marketplace e intermediador enganam |
 | 35 | Notificação do Windows quando o mês virar vermelho | P | não | Só se o alarme na tela não bastar |
 
 ## 5. Só acompanhar
