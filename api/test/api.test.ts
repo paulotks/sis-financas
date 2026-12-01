@@ -73,7 +73,7 @@ const { reaplicarRegras, sugerirCategoria } = await import("../src/categorizar.j
 const { detectarRecorrentes, mesSeguinte, chaveDe } = await import("../src/recorrentes.js");
 const { criarServidor } = await import("../src/mcp.js");
 const { fechamentoAbreOSeguinte, totalDaFatura } = await import("../src/adaptadores.js");
-const { casar, faturasDoCartao, linhasDeManuais, linhasDeRecorrentes, montarAno, normalizarTexto } = await import("../src/compromissos.js");
+const { casar, faturaManual, faturasDoCartao, linhasDeManuais, linhasDeRecorrentes, montarAno, normalizarTexto } = await import("../src/compromissos.js");
 const { faturasQueNaoFecham, menosDias, naoApareceu, pagamentosSemFatura, parcelasPrevistas } = await import("../src/faltas.js");
 const { faltaParaMetas, inicioDaAnalise, mediana, nivelDo, projetar, somarMes } = await import("../src/ritmo.js");
 const { chegaEm, precisaPorMes } = await import("../src/metas.js");
@@ -2567,6 +2567,38 @@ test("contas do mês: fatura paga, parcial, a pagar, atrasada, que foi para a se
   // cartão sem nenhuma fatura do banco: o mês que passou aparece se foi pago
   const sem = (mes: string, mais: ReturnType<typeof lanc>[]) => faturasDoCartao(cartao, [], [lanc("2031-03-20", -5000), ...mais], [], [], mes, H, D).map((f) => [f.dia, f.valor, f.situacao]);
   assert.deepEqual([sem("2031-04", [pagou("2031-04-10", 5000)]), sem("2031-04", [])], [[["2031-04-12", 5000, "paga"]], []]);
+});
+
+test("contas do mês: a recorrente do pagamento de cartão manual não se projeta do começa em em diante; o que cobrou fica (item 87)", () => {
+  const H = "2031-05-20", D = "2031-05-19";
+  const pag = recorrente("Pag Loja", [["2031-02-10", 30000], ["2031-03-10", 30000], ["2031-04-10", 30000]], { chave: "pagamento de conta lojax s a" });
+  const parada = { ...pag, situacao: "parada" }, luz = recorrente("Luz", [["2031-03-12", 9000], ["2031-04-12", 9000]]);
+  const ver = (mes: string, r: any, cartoes: any[]) => linhasDeRecorrentes([r], mes, H, D, undefined, cartoes).map((l) => [l.dia, l.situacao]);
+  const cartao = [{ comeca_em: "2031-05", texto_pagamento: "lojax" }];
+  assert.deepEqual(ver("2031-05", pag, []), [["2031-05-10", "atrasada"]]); // sem o cartão manual, como antes
+  assert.deepEqual([ver("2031-05", pag, cartao), ver("2031-06", pag, cartao), ver("2031-05", parada, cartao)], [[], [], []]);
+  assert.deepEqual(ver("2031-04", pag, cartao), [["2031-04-10", "paga"]]); // o que já cobrou fica
+  assert.deepEqual(ver("2031-05", pag, [{ comeca_em: "2031-06", texto_pagamento: "lojax" }]), [["2031-05-10", "atrasada"]]); // antes do começa em
+  assert.deepEqual([ver("2031-05", pag, [{ comeca_em: "2031-05", texto_pagamento: null }]).length, ver("2031-05", luz, cartao).length], [1, 1]);
+});
+
+test("fatura manual estimada: as parcelas que ainda vêm mais a média do que não é parcela; acabou a parcela, cai (item 88)", () => {
+  const H = "2031-05-20", D = "2031-05-19";
+  const k = { id: "k", nome: "Loja", dia_vencimento: 10, dia_fechamento: 3, comeca_em: "2031-01", texto_pagamento: null };
+  const valores = new Map([["2031-02", 20000], ["2031-03", 20000], ["2031-04", 20000]]);
+  const l = (fatura_mes: string, descricao: string, valor: number, parcela: number | null = null, total_parcelas: number | null = null) => ({ fatura_mes, descricao, valor, parcela, total_parcelas });
+  const lancados = [ // fevereiro não foi detalhada: conta inteira na média
+    l("2031-03", "Tv 1/4", -5000, 1, 4), l("2031-03", "Geladeira 8/10", -10000, 8, 10),
+    l("2031-04", "Tv 2/4", -5000, 2, 4), l("2031-04", "Geladeira 9/10", -10000, 9, 10), l("2031-04", "Mercado", -5000),
+  ];
+  const ver = (mes: string, lanc = lancados) => faturaManual(k, valores, lanc, [], mes, H, D).map((f) => [f.valor, f.estimada, f.parcelas.filter((p) => p.prevista).map((p) => `${p.descricao} ${p.parcela}/${p.total}`)]);
+  // média do que não é parcela = (20000 + 5000 + 5000) / 3
+  assert.deepEqual(ver("2031-05"), [[25000, true, ["Tv 3/4", "Geladeira 10/10"]]]);
+  assert.deepEqual(ver("2031-06"), [[15000, true, ["Tv 4/4"]]]);
+  assert.deepEqual(ver("2031-07"), [[10000, true, []]]);
+  assert.deepEqual(ver("2031-07", []), [[20000, true, []]]); // sem parcela lançada: a média de antes
+  assert.deepEqual(ver("2031-04"), [[20000, false, []]]); // com valor, o valor
+  assert.deepEqual(ver("2031-01"), [[0, false, []]]); // mês que passou: sem estimativa
 });
 
 test("contas do mês: série que trocou de meio de pagamento não conta duas vezes", () => {

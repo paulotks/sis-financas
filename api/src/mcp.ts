@@ -105,7 +105,9 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
   detalhado)" no dia do vencimento, em Cartões não conectados, que não se edita e vai a zero ao detalhar. No fim do mês, com a fatura
   detalhada, use detalhar_fatura (as compras contam na data delas: parte do gasto pode mudar do mês do vencimento para o da compra; o
   total não muda). Antes do comeca_em do cartão não há fatura nem compra (o pagamento ainda era gasto). Em compromissos_do_mes a fatura
-  do cartão manual vem com cartao_manual: true; sem valor, é estimada pela média (aviso, não soma). O lançamento com resto_da_fatura: true é
+  do cartão manual vem com cartao_manual: true; sem valor, é estimada (aviso, não soma): a média do que não é parcela nas 3 últimas
+  mais as parcelas que ainda vêm das faturas detalhadas, então detalhar faz a estimativa cair quando as parcelas acabam. A recorrente do
+  pagamento do cartão não aparece ali do comeca_em em diante: quem paga é a fatura. O lançamento com resto_da_fatura: true é
   essa linha: não se edita nem se apaga (muda pelo valor da fatura ou ao lançar as compras).`;
 
 const texto = (dados: unknown): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(dados) }] });

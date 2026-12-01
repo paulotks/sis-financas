@@ -5,6 +5,20 @@ O que falta está no [backlog](backlog.md); o mapa de tudo, no [índice](README.
 
 Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ver a skill `backlog` em `.claude/skills/`).
 
+## Contas do mês com cartão manual, itens 87 e 88 (2026-12-01)
+
+Spec: [contas-cartao-manual](specs/contas-cartao-manual.md). Só leitura: nada gravado, nenhum total muda.
+
+- **87, o pagamento contado duas vezes:** a recorrente cujo nome contém o `texto_pagamento` de um cartão manual (a regra do pagamento
+  vinculado, de todos os cartões manuais) não se projeta em Contas do mês do "começa em" em diante: nem a pagar, nem atrasada, nem a
+  confirmada parada. A cobrança já paga fica no mês dela. Recorrentes e alarme não mudam (89, em "Só se precisar").
+- **88, a estimativa que não acabava:** sem valor digitado, do mês atual em diante a fatura manual = `max(média do que não é parcela,
+  comprometido) + parcelas previstas`. Cada compra parcelada conta pela fatura mais recente em que aparece ("p/n" em M prevê M+1 … M+(n−p)),
+  com o selo prevista. A média é das 3 últimas faturas com valor, menos as parcelas lançadas nelas: a não detalhada conta inteira (erra para
+  cima). Cartão sem parcela lançada fica com a média de antes. De fora: compras parceladas idênticas (mesma descrição, total e valor) contam
+  como uma.
+- `CONVENCOES` do MCP explica a estimativa. A tela já mostrava parcela prevista: não mudou.
+
 ## Item 86: corte da fatura do Nubank (2026-12-01)
 
 Achado ao conferir a primeira virada de fatura do Nubank contra o PDF do banco (todas as linhas e o total bateram; o 12 continua esperando

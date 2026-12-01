@@ -1,6 +1,6 @@
 # Contas do mês com cartão manual
 
-> Status: **em andamento**. Voltar ao [índice](../README.md).
+> Status: **entregue**. Voltar ao [índice](../README.md).
 
 Itens 87 e 88 ([backlog](../backlog.md)). Decidido com o Paulo em 2026-12-01 (entrevista). Base: [lote-7](lote-7.md) e [lote-8](lote-8.md).
 

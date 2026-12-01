@@ -13,10 +13,7 @@ Repositório público: **sem nomes de pessoas, saldos, valores, contagens ou dat
 
 O que se sabe basta; cabe entre quaisquer outros.
 
-| # | Item | Tam. | Base | Spec | O que já se sabe |
-|---|---|---|---|---|---|
-| 87 | Contas do mês: o pagamento do cartão manual também aparecia como recorrente | P | não | [contas-cartao-manual](specs/contas-cartao-manual.md) | Do "começa em" em diante a recorrente do pagamento não se projeta; a linha da fatura paga |
-| 88 | Contas do mês: a fatura manual estimada não parava quando as parcelas acabavam | M | não | [contas-cartao-manual](specs/contas-cartao-manual.md) | Parcelas previstas pela fatura detalhada + média do que não é parcela |
+Nada agora: o próximo sai de "Precisa de spec".
 
 ## 2. Precisa de spec
 

@@ -139,6 +139,8 @@ web/src/
   **Fatura do cartão manual:** valor em `faturas_manuais` (por mês do vencimento); o não detalhado é o lançamento `resto-<cartão>-<mês>`, mantido
   pelo app (`refazerResto` em `server.ts`, na transação de toda gravação na fatura), em "Cartões não conectados": não se edita e fica fora de
   Recorrentes. Nada de fatura ou compra antes do `comeca_em` (o pagamento ainda é gasto ali).
+  Em Contas do mês (itens 87 e 88): sem valor, a fatura manual é estimada por `max(média do que não é parcela, comprometido)` + as parcelas
+  que ainda vêm das faturas detalhadas (cada compra pela mais recente); a recorrente cujo nome contém o `texto_pagamento` não se projeta do `comeca_em` em diante.
 
 ## Pluggy — o que já se sabe
 
