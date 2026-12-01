@@ -13,7 +13,10 @@ Repositório público: **sem nomes de pessoas, saldos, valores, contagens ou dat
 
 O que se sabe basta; cabe entre quaisquer outros.
 
-Nada agora: o próximo sai de "Precisa de spec".
+| # | Item | Tam. | Base | Spec | O que já se sabe |
+|---|---|---|---|---|---|
+| 87 | Contas do mês: o pagamento do cartão manual também aparecia como recorrente | P | não | [contas-cartao-manual](specs/contas-cartao-manual.md) | Do "começa em" em diante a recorrente do pagamento não se projeta; a linha da fatura paga |
+| 88 | Contas do mês: a fatura manual estimada não parava quando as parcelas acabavam | M | não | [contas-cartao-manual](specs/contas-cartao-manual.md) | Parcelas previstas pela fatura detalhada + média do que não é parcela |
 
 ## 2. Precisa de spec
 
@@ -45,6 +48,7 @@ Ideias que só valem se o que já existe não bastar.
 | # | Item | Tam. | Base | Quando abrir |
 |---|---|---|---|---|
 | 8 | Contatos: nome → categoria por direção | G | migração | Só se a regra por sentido e conta (7) não bastar |
+| 89 | Alarme conta a recorrente do pagamento do cartão manual até ela parar | P | não | Só se os 45 dias depois do "começa em" incomodarem ([contas-cartao-manual](specs/contas-cartao-manual.md)) |
 | 35 | Notificação do Windows quando o mês virar vermelho | P | não | Só se o alarme na tela não bastar |
 
 ## 5. Só acompanhar

@@ -4,7 +4,7 @@ Comece por aqui. Como mexer nestes arquivos (abrir, especificar, entregar um ite
 
 ## Onde estamos
 
-- **Em andamento:** nada.
+- **Em andamento:** 87 e 88 ([contas-cartao-manual](specs/contas-cartao-manual.md)).
 - **Parado esperando um fato:** 12, 65 e 66 esperam a próxima virada de fatura.
 - **Próximo:** escolher entre os que precisam de spec ([backlog](backlog.md), grupo 2).
 
@@ -31,6 +31,7 @@ Comece por aqui. Como mexer nestes arquivos (abrir, especificar, entregar um ite
 | [avisos](specs/avisos.md): dado que falta | 67, 69, 70, 71 | entregue |
 | [lote-7](specs/lote-7.md): Contas do mês | 79, 80, 81 | entregue |
 | [lote-8](specs/lote-8.md): lançamentos manuais | 84 | entregue |
+| [contas-cartao-manual](specs/contas-cartao-manual.md): Contas do mês com cartão manual | 87, 88 | em andamento |
 
 Itens entregues sem spec (o que se sabe ficou na própria linha, em [entregues](entregues.md)): 16, 18, 19, 41 a 62, 72 a 78, 82.
 
