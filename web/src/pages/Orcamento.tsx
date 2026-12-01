@@ -133,8 +133,9 @@ function Renda({ d, mes, onSalvar }: { d: DadosOrcamento; mes: string; onSalvar:
     <tbody>
       <tr className="grupo">
         <th scope="rowgroup">Renda: esperada × o que entrou</th>
-        <td className="num">{dinheiro(d.renda_esperada)}</td>
-        <td className="num">{dinheiro(entrou)}</td>
+        {/* o cabeçalho diz Planejado/Gasto: aqui é renda, então cada coluna diz o que é */}
+        <td className="num"><small className="mudo">esperada </small>{dinheiro(d.renda_esperada)}</td>
+        <td className="num"><small className="mudo">entrou </small>{dinheiro(entrou)}</td>
         <td className="num">{d.renda_esperada !== null && diferenca(d.renda_esperada, entrou)}</td>
         <td />
       </tr>
