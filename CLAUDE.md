@@ -173,7 +173,7 @@ Se um dos dois estiver fora do ar, diga isso ao Paulo e siga com a documentaçã
 ## Sistema antigo (não mexer daqui)
 
 - Python + `financeiro.db` + painel (caminho em `CLAUDE.local.md`). Continua em uso até o novo cobrir tudo.
-- Tem as regras de categoria e o catálogo de assinaturas. Plano: importar **só regras e assinaturas** para cá, por um script opcional e explícito. O histórico de lançamentos fica lá.
+- Nada dele é importado (item 85, fechado sem código): as regras antigas trocariam escolhas já feitas aqui, e as assinaturas já estão decididas no novo. O histórico de lançamentos fica lá.
 - Este projeto nunca escreve na `financeiro.db`.
 
 ## Backlog e specs

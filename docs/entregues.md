@@ -180,6 +180,7 @@ No sentido contrário, a validação **reduz a pressa do 48** (sinal igual ao `b
 
 | # | Item | Situação |
 |---|---|---|
+| 85 | Importar regras e assinaturas do sistema antigo (era a fase 6) | Desistido em 2026-12-01. Conferido numa cópia da base antiga contra a prévia de regra da API: quase nenhuma regra antiga pega lançamento sem categoria (a Pluggy e as regras do novo já cobrem), e as que mudariam algo trocariam escolhas já feitas no novo (pagamento de fatura de cartão conectado iria para dívida, por exemplo). As categorias também não batem (o antigo tem mais, em hierarquia) e a prioridade é invertida. Assinaturas: as que o novo detecta já estão decididas; as demais não cobram mais, e decisão só se grava sobre cobrança detectada. O sistema antigo não precisa mais seguir em uso por isso |
 | 9 | Cartões não conectados | Resolvido: categoria própria criada em 2026-11-24. Lançar a fatura à mão fica no item 84 do [backlog](backlog.md) |
 
 ## Lote 5: recorrentes certas (2026-11-24)

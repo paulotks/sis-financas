@@ -43,4 +43,4 @@ Itens entregues sem spec (o que se sabe ficou na própria linha, em [entregues](
 - **Frente:** item de um banco só, na camada de [adaptadores](specs/adaptadores.md) (64 a 68).
 - **Cartão A, Cartão B, banco PJ:** apelidos usados nos docs públicos (a chave fica fora do Git).
 - **`#precisa-spec`:** item M ou G sem spec; a spec vem antes do código.
-- **Fases 1 a 6:** o plano original do `CLAUDE.md`. As que faltavam viraram itens: fase 3 = 10, fase 5 = 84, fase 6 = 85.
+- **Fases 1 a 6:** o plano original do `CLAUDE.md`. As que faltavam viraram itens: fase 3 = 10, fase 5 = 84, fase 6 = 85 (fechado sem código).
