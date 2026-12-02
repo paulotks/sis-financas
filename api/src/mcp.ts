@@ -414,6 +414,7 @@ export function criarServidor(base: string) {
         estornos: z.boolean().optional().describe("só créditos em cartão (estornos); veja a compra com compras_do_estorno"),
         busca: z.string().max(100).optional().describe("texto na descrição ou nas notas; maiúsculas e acentos não contam"),
         pendentes: z.boolean().optional().describe("só os sem categoria"),
+        sem_parcelas_antigas: z.boolean().optional().describe("compra parcelada só na 1ª parcela (1/n); esconde 2/n em diante"),
         pessoa,
         limite: z.number().int().min(1).max(300).default(100),
         pular: z.number().int().min(0).default(0),
@@ -424,7 +425,8 @@ export function criarServidor(base: string) {
       tentar(async () => {
         const filtro = {
           mes: a.mes, categoria: a.categoria_id, conta: a.conta_id ?? a.tipo_conta, busca: a.busca,
-          pendentes: a.pendentes ? 1 : undefined, estornos: a.estornos ? 1 : undefined, pessoa: a.pessoa,
+          pendentes: a.pendentes ? 1 : undefined, estornos: a.estornos ? 1 : undefined,
+          sem_parcelas_antigas: a.sem_parcelas_antigas ? 1 : undefined, pessoa: a.pessoa,
         };
         const [{ itens, total }, t] = await Promise.all([ler<ListaLancamentos>("/api/lancamentos", filtro), ler<TotaisLancamentos>("/api/lancamentos/totais", filtro)]);
         return {

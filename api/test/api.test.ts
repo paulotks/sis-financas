@@ -630,6 +630,16 @@ test("orçamento e Resumo contam o mesmo: sem removido, ignorado, transferência
   assert.ok(!o.linhas.some((l: any) => ["transferencia", "renda"].includes(l.grupo)));
 });
 
+test("esconder parcelas antigas: fica a 1/n e a compra à vista, lista e totais", async () => {
+  const c = novaConta("CREDIT");
+  novoLanc(c, "2019-01-05", -100, MERCADO);
+  novoLanc(c, "2019-01-06", -200, MERCADO, { parcela: 1, total_parcelas: 3 });
+  novoLanc(c, "2019-01-07", -400, MERCADO, { parcela: 2, total_parcelas: 3 });
+  const q = "mes=2019-01&pessoa=PF&sem_parcelas_antigas=1";
+  assert.deepEqual((await chamar("GET", `/api/lancamentos?${q}`)).d.itens.map((l: any) => l.valor_centavos), [-200, -100]);
+  assert.equal((await chamar("GET", `/api/lancamentos/totais?${q}`)).d.gastos, 300);
+});
+
 test("rodapé de Lançamentos: o mês sem filtro dá o mesmo que o Resumo, a transferência vem à parte e nada é cortado", async () => {
   const totais = async (q: string) => (({ entradas, gastos, fora_entrou, fora_saiu }) => [entradas, gastos, fora_entrou, fora_saiu])((await chamar("GET", `/api/lancamentos/totais?${q}`)).d);
   for (const mes of (await chamar("GET", "/api/meses")).d)

@@ -413,6 +413,7 @@ function filtroDeLancamentos(query: unknown) {
       busca: z.string().max(100).optional(),
       pendentes: z.enum(["1", "0"]).optional(),
       estornos: z.enum(["1", "0"]).optional(),
+      sem_parcelas_antigas: z.enum(["1", "0"]).optional(), // parcelada só na 1/n
       pessoa: z.enum(["PF", "PJ"]).optional(),
     })
     .parse(query);
@@ -426,6 +427,7 @@ function filtroDeLancamentos(query: unknown) {
   if (q.pessoa) (onde.push("ct.pessoa = ?"), vals.push(q.pessoa));
   if (q.pendentes === "1") onde.push(`l.categoria_id IS NULL AND ${SOMA}`);
   if (q.estornos === "1") onde.push(ESTORNO);
+  if (q.sem_parcelas_antigas === "1") onde.push("(l.parcela IS NULL OR l.parcela <= 1)");
   if (q.busca) {
     // instr e não LIKE: "%" e "_" digitados são texto, não coringa
     onde.push(`(${["descricao", "descricao_original", "notas"].map((c) => `instr(simplificar(l.${c}), ?) > 0`).join(" OR ")})`);

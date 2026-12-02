@@ -51,6 +51,7 @@ export interface FiltroLancamentos {
   busca?: string;
   pendentes?: boolean;
   estornos?: boolean;
+  sem_parcelas_antigas?: boolean;
   pessoa?: string;
 }
 
@@ -86,7 +87,7 @@ const qs = (p: Record<string, string | number | undefined | false>) => {
   return t ? `?${t}` : "";
 };
 
-const qsLancamentos = (f: FiltroLancamentos) => qs({ ...f, pendentes: f.pendentes ? "1" : undefined, estornos: f.estornos ? "1" : undefined });
+const qsLancamentos = (f: FiltroLancamentos) => qs({ ...f, pendentes: f.pendentes ? "1" : undefined, estornos: f.estornos ? "1" : undefined, sem_parcelas_antigas: f.sem_parcelas_antigas ? "1" : undefined });
 
 export const api = {
   connectToken: (itemId?: string) => req<{ accessToken: string }>("POST", "/api/pluggy/connect-token", { itemId }),

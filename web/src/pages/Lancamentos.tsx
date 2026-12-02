@@ -17,6 +17,7 @@ export default function Lancamentos() {
     busca: params.get("busca") ?? undefined,
     pendentes: params.get("pendentes") === "1",
     estornos: params.get("estornos") === "1",
+    sem_parcelas_antigas: params.get("parcelas") === "novas",
     pessoa: params.get("pessoa") ?? "PF",
   };
   const set = (k: string, v: string | null) => {
@@ -98,7 +99,7 @@ export default function Lancamentos() {
   const itens = antigas ? [...(lista.data?.itens ?? [])].reverse() : lista.data?.itens ?? [];
   // no celular os filtros além da busca ficam recolhidos; o botão diz quantos estão ligados
   const [verFiltros, setVerFiltros] = useState(false);
-  const ligados = [filtros.conta, filtros.categoria, filtros.pessoa !== "PF" || undefined, filtros.pendentes || undefined, filtros.estornos || undefined, params.get("todos")].filter(Boolean).length;
+  const ligados = [filtros.conta, filtros.categoria, filtros.pessoa !== "PF" || undefined, filtros.pendentes || undefined, filtros.estornos || undefined, filtros.sem_parcelas_antigas || undefined, params.get("todos")].filter(Boolean).length;
   const t = totais.data;
 
   return (
@@ -169,6 +170,10 @@ export default function Lancamentos() {
         <label className="check extra" title="Crédito em cartão que não é pagamento de fatura nem transferência">
           <input type="checkbox" name="estornos" checked={filtros.estornos} onChange={(e) => set("estornos", e.target.checked ? "1" : null)} />
           Só estornos
+        </label>
+        <label className="check extra" title="Compra parcelada aparece só na 1ª parcela (1/n)">
+          <input type="checkbox" name="parcelas" checked={filtros.sem_parcelas_antigas} onChange={(e) => set("parcelas", e.target.checked ? "novas" : null)} />
+          Esconder parcelas antigas
         </label>
         <label className="check extra">
           <input type="checkbox" name="todos" checked={!!params.get("todos")} onChange={(e) => set("todos", e.target.checked ? "1" : null)} />
