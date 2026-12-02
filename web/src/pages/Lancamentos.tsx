@@ -92,7 +92,10 @@ export default function Lancamentos() {
     onError: (e) => setAviso(`Erro ao salvar: ${e.message}`),
   });
 
-  const itens = lista.data?.itens ?? [];
+  // a API manda da mais nova para a mais antiga; "antigas" só inverte o que veio
+  // ponytail: com a lista cortada (2000, "todos os meses") inverte as 2000 mais novas; ordenar na API se isso importar
+  const antigas = params.get("ordem") === "antigas";
+  const itens = antigas ? [...(lista.data?.itens ?? [])].reverse() : lista.data?.itens ?? [];
   // no celular os filtros além da busca ficam recolhidos; o botão diz quantos estão ligados
   const [verFiltros, setVerFiltros] = useState(false);
   const ligados = [filtros.conta, filtros.categoria, filtros.pessoa !== "PF" || undefined, filtros.pendentes || undefined, filtros.estornos || undefined, params.get("todos")].filter(Boolean).length;
@@ -180,7 +183,11 @@ export default function Lancamentos() {
         <table className="tabela cartoes lancamentos">
           <thead>
             <tr>
-              <th className="c-data">Data</th>
+              <th className="c-data" aria-sort={antigas ? "ascending" : "descending"}>
+                <button className="ordenar" title={antigas ? "Mais antigas no topo" : "Mais recentes no topo"} onClick={() => set("ordem", antigas ? null : "antigas")}>
+                  Data {antigas ? "↑" : "↓"}
+                </button>
+              </th>
               <th className="c-desc">Descrição</th>
               <th className="c-conta">Conta</th>
               <th className="c-cat">Categoria</th>

@@ -277,6 +277,8 @@ code { font-size: var(--fs-2); color: var(--texto-2); }
 .orcamento td a { text-decoration: none; }
 .orcamento td a:hover { text-decoration: underline; }
 .orcamento th.num, .tabela th.num { text-align: right; }
+.tabela th .ordenar { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.tabela th .ordenar:hover { color: var(--texto); }
 .orcamento .grupo th, .orcamento .grupo td { position: static; padding-top: 18px; background: none; border-bottom: 1px solid var(--borda); color: var(--mudo); font-size: var(--fs-2); font-weight: 600; }
 .orcamento .grupo:hover { background: none; }
 .ponto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 10px; }
