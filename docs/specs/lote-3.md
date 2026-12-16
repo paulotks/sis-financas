@@ -35,6 +35,14 @@ Em worktree (sem `.env`), com cópia da base: tem migração e muda o total dos 
   Nunca menor que o que já está lançado no mês (parcelas com data futura). Testado em três meses passados: cada método sozinho errou de 12% a
   26%, a média dos dois uns 10%. O 1 exagera quando caem as contas fixas; o 2 esconde mês fora do padrão. Dois métodos mais elaborados
   (separar fixo de variável) não foram melhores.
+
+  **Revisto em 2026-12 (fixas à parte):** com o histórico e as recorrentes confirmadas, a regra de três sobre o mês inteiro errava para
+  mais em quase todo mês (de +13% a +20% no dia 15), porque multiplica as contas fixas já pagas. Agora, do dia 10 em diante, a projeção =
+  **contas fixas** pelo valor conhecido (cobrança de recorrente não ignorada, parcela, resto da fatura manual: lançadas no mês + as
+  recorrentes que ainda vêm) + **o dia a dia** projetado pelos dois métodos acima. Nos meses de teste, o erro nos dias 15 e 22 caiu de uns 14%
+  para uns 8%. Antes do dia 10 o dia a dia ainda não tem ritmo (começa devagar; só ele errava para menos) e vale a projeção do mês inteiro,
+  com piso nas fixas + o dia a dia já lançado. O alarme é contado como dia a dia contra o que cabe (teto − fixas); a cor não muda de regra
+  (passar de teto − fixas no dia a dia = passar do teto no mês). Régua escolhida pelo Paulo: a honesta (o que cabe), não o normal dele.
 - **Ensaio na cópia (2026-11-24):** Resumo idêntico em todos os meses, PF e PJ, menos onde havia lançamento em Investimentos (só ele saiu da conta).
 - **Pode gastar por dia** = (teto − já lançado no mês − recorrentes previstas até o fim do mês, menos as ignoradas) ÷ dias que faltam, contando hoje.
   Ao lado, o que a projeção supõe por dia até o fim. Comparar com a média do mês até hoje exagera: ela inclui as contas fixas já pagas.

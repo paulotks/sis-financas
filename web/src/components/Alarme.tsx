@@ -82,14 +82,27 @@ function Manchete({ r }: { r: Ritmo }) {
         <p className="mudo">De {dinheiro(r.teto)} ({limite}). A projeção do mês aparece com 5 dias de dados do banco{ate(r)}.</p>
       </>
     );
+  // teto − projeção do mês = o que cabe para o dia a dia − a projeção dele: as fixas são conhecidas, quem decide é o dia a dia
   const diferenca = r.teto - r.projecao.media;
-  const { min, max } = r.projecao;
+  const d = r.dia_a_dia, faixa = ({ min, max }: { min: number; max: number }) => (min === max ? `em ${dinheiroCurto(max)}` : `entre ${dinheiroCurto(min)} e ${dinheiroCurto(max)}`);
+  if (!d?.projecao || d.cabe === null)
+    return (
+      <>
+        <small>No ritmo atual, {nome} contra {limite}</small>
+        <strong className={cor(diferenca)}>{dinheiroCurto(diferenca)}</strong>
+        <p className="mudo">O gasto deve ficar {faixa(r.projecao)}; {limite} é {dinheiroCurto(r.teto)}{ate(r)}.</p>
+      </>
+    );
   return (
     <>
-      <small>No ritmo atual, {nome} contra {limite}</small>
+      <small>No ritmo atual, o dia a dia de {nome} contra o que cabe</small>
       <strong className={cor(diferenca)}>{dinheiroCurto(diferenca)}</strong>
       <p className="mudo">
-        O gasto deve ficar {min === max ? `em ${dinheiroCurto(max)}` : `entre ${dinheiroCurto(min)} e ${dinheiroCurto(max)}`}; {limite} é {dinheiroCurto(r.teto)}{ate(r)}.
+        As contas fixas do mês (recorrentes e parcelas, já lançadas e as que ainda vêm) somam {dinheiroCurto(d.fixas)}.{" "}
+        {d.cabe >= 0
+          ? <>Tirando as fixas de {limite} ({dinheiroCurto(r.teto)}), cabem <b>{dinheiroCurto(d.cabe)}</b> no dia a dia.</>
+          : <>Sozinhas, já são <b className="neg">{dinheiroCurto(-d.cabe)}</b> a mais que {limite} ({dinheiroCurto(r.teto)}).</>}{" "}
+        O dia a dia já gastou {dinheiroCurto(d.gasto)} e deve fechar {faixa(d.projecao)}{ate(r)}.
       </p>
     </>
   );

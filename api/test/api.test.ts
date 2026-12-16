@@ -75,7 +75,7 @@ const { criarServidor } = await import("../src/mcp.js");
 const { fechamentoAbreOSeguinte, totalDaFatura } = await import("../src/adaptadores.js");
 const { casar, faturaManual, faturasDoCartao, linhasDeManuais, linhasDeRecorrentes, montarAno, normalizarTexto } = await import("../src/compromissos.js");
 const { faturasQueNaoFecham, menosDias, naoApareceu, pagamentosSemFatura, parcelasPrevistas } = await import("../src/faltas.js");
-const { faltaParaMetas, inicioDaAnalise, mediana, nivelDo, projetar, somarMes } = await import("../src/ritmo.js");
+const { faltaParaMetas, inicioDaAnalise, mediana, nivelDo, projetar, projetarMes, somarMes } = await import("../src/ritmo.js");
 const { chegaEm, precisaPorMes } = await import("../src/metas.js");
 const { lerDinheiro, sugerirPadrao } = await import("../../web/src/lib/api.js"); // funções puras do front
 
@@ -1743,6 +1743,12 @@ test("ritmo: contas puras", () => {
   assert.deepEqual(projetar({ ...base, depoisDoDia: [] }), { min: 3000, max: 3000, media: 3000 }); // sem histórico
   assert.deepEqual(projetar({ ...base, jaLancado: 2500 }), { min: 2500, max: 3000, media: 2750 }); // parcela futura é piso
 
+  // fixas pelo valor conhecido e só o dia a dia no ritmo; antes do dia 10, o mês inteiro com piso nas fixas
+  const diaADia = { gastoAteODia: 400, depoisDoDia: [500, 900, 700], jaLancado: 400 }, tudo = { gastoAteODia: 1000, depoisDoDia: [500, 900, 700], jaLancado: 1000 };
+  assert.deepEqual(projetarMes({ dia: 10, diasNoMes: 30, fixas: 2000, tudo, diaADia }), { min: 3100, max: 3200, media: 3150 });
+  assert.deepEqual(projetarMes({ dia: 9, diasNoMes: 30, fixas: 2000, tudo, diaADia }), { min: 2400, max: 3333, media: 2867 });
+  assert.equal(projetarMes({ dia: 4, diasNoMes: 30, fixas: 2000, tudo, diaADia }), null);
+
   assert.deepEqual([nivelDo(90, 100, 120), nivelDo(100, 100, 120), nivelDo(110, 100, 120), nivelDo(121, 100, 120)], ["verde", "verde", "amarelo", "vermelho"]);
   assert.deepEqual([nivelDo(130, 140, 120), nivelDo(110, 0, 120), nivelDo(110, 100, null), nivelDo(1, 0, null)], ["vermelho", "verde", "amarelo", null]);
 
@@ -1779,6 +1785,9 @@ test("ritmo: bate com o Resumo, a renda esperada é a régua e o que não é PF 
   assert.deepEqual([r.renda.esperada, r.renda.origem, r.renda.extra], [1000000, "mediana", resumo.entradas - 1000000]);
   assert.equal(r.por_dia.livre, 1000000 - r.gasto - r.por_dia.recorrentes); // a renda extra não alivia
   assert.equal(r.por_dia.no_ritmo, r.projecao && Math.round((r.projecao.media - r.gasto) / r.por_dia.dias));
+  // o dia a dia é o gasto sem as fixas; o que cabe, a renda sem elas
+  assert.equal(r.dia_a_dia.fixas - r.por_dia.recorrentes + r.dia_a_dia.gasto, r.gasto);
+  assert.equal(r.dia_a_dia.cabe, 1000000 - r.dia_a_dia.fixas);
   const fechados = await Promise.all([m1, m2, m3].map(async (m) => (await chamar("GET", `/api/resumo?mes=${m}`)).d));
   assert.deepEqual([r.acumulado.de, r.acumulado.ate, r.acumulado.meses], [m3, m1, 3]);
   assert.equal(r.acumulado.sobra, fechados.reduce((s, x) => s + x.entradas - x.saidas, 0));
@@ -1966,17 +1975,13 @@ test("projeção e curva do mês param no último dia com dado de todos os banco
   lido(ITEM, as12(hoje));
   lido(OUTRO, as12(menos(1)));
   const gastoDeHoje = 12345; // chegou por um banco só: fica fora da conta até o outro chegar lá
+  const antes = (await ver()).r;
   novoLanc(conta, hoje, -gastoDeHoje, MERCADO, { id: "de_hoje" });
   const { r, a } = await ver(), ontem = menos(1), dias = ontem < `${mes}-01` ? 0 : Number(ontem.slice(8));
   assert.deepEqual([r.dados_ate, a.dia_a_dia.dados_ate, a.dia_a_dia.dias], [ontem, ontem, semA.dia_a_dia.dias.slice(0, dias)]);
   assert.equal(r.gasto, sem.gasto + gastoDeHoje); // o Resumo não muda
   assert.deepEqual([r.por_dia.dias, r.por_dia.livre], [sem.por_dia.dias, sem.por_dia.livre - gastoDeHoje]);
-  const curvas = await Promise.all([1, 2, 3].map(async (k) => (await chamar("GET", `/api/analises?mes=${somarMes(mes, -k)}`)).d.dia_a_dia.dias as number[]));
-  const fim = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5)), 0)).getUTCDate();
-  assert.deepEqual(r.projecao, projetar({
-    gastoAteODia: a.dia_a_dia.dias.at(-1) ?? 0, dia: dias, diasNoMes: fim, jaLancado: r.gasto,
-    depoisDoDia: curvas.map((c) => c.at(-1)! - (dias ? c[Math.min(dias, c.length) - 1] : 0)),
-  }));
+  assert.equal(r.projecao.max, antes.projecao.max); // o gasto de hoje não entra no ritmo, só no piso do já lançado
 
   // banco parado há dias não segura os outros; oculto ou PJ não conta; data no futuro não passa de hoje
   lido(OUTRO, as12(menos(9)));

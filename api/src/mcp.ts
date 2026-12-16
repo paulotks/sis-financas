@@ -27,7 +27,9 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
   mediana dos 3 últimos meses fechados); renda extra não alivia o mês aberto. Nível: verde = dentro do orçado e sobra para as metas; amarelo =
   passou do orçado ou não sobra para as metas (falta_para_as_metas), e cabe na renda; vermelho = estoura a renda (mês aberto: pela projeção;
   mês fechado: gastou mais do que entrou). A projeção é estimativa,
-  feita só com os dias que já têm dado do banco (dados_do_banco_ate): diga a faixa, não um número só. Mês com analisado = false tem renda incompleta: não conclua prejuízo dele.
+  feita só com os dias que já têm dado do banco (dados_do_banco_ate): diga a faixa, não um número só. Ela soma as contas fixas pelo valor
+  conhecido (recorrentes, parcelas: dia_a_dia.contas_fixas_do_mes, já lançadas + as que ainda vêm) e põe no ritmo só o dia a dia (do dia 10 em
+  diante; antes, o mês inteiro). O alarme é do dia a dia: dia_a_dia.cabe = teto − fixas; negativo = as fixas sozinhas já passam do teto. Mês com analisado = false tem renda incompleta: não conclua prejuízo dele.
   analise_desde_mudou_era = o mês inicial automático mudou na virada do mês, e o acumulado junto: avise, e ele fixa um mês se quiser.
   normal null numa categoria = não há o que chamar de normal (sem mês anterior, gasto esporádico ou reembolso): não diga que estourou.
 - Metas (só PF): teto = renda esperada − o que as metas pedem por mês; sem renda conhecida, o teto é o orçado e as metas não descontam. Tipos:
@@ -268,6 +270,10 @@ export function criarServidor(base: string) {
           metas_por_mes: reais(r.metas), falta_para_as_metas: reais(r.falta_metas),
           gasto: reais(r.gasto), ...(r.situacao === "futuro" && { parcelas_previstas_fora_do_gasto: reais(r.parcelas_previstas) }), sobra: reais(r.sobra), sobra_sem_a_renda_extra: reais(r.sobra - r.renda.extra), teto: reais(r.teto),
           projecao_do_gasto: r.projecao && { de: reais(r.projecao.min), ate: reais(r.projecao.max), media: reais(r.projecao.media) },
+          dia_a_dia: r.dia_a_dia && {
+            contas_fixas_do_mes: reais(r.dia_a_dia.fixas), cabe: reais(r.dia_a_dia.cabe), gasto: reais(r.dia_a_dia.gasto),
+            projecao: r.dia_a_dia.projecao && { de: reais(r.dia_a_dia.projecao.min), ate: reais(r.dia_a_dia.projecao.max), media: reais(r.dia_a_dia.projecao.media) },
+          },
           pode_gastar_por_dia: r.por_dia && {
             valor: reais(r.por_dia.valor), no_ritmo_atual: reais(r.por_dia.no_ritmo), dias_que_faltam: r.por_dia.dias, livre_ate_o_fim: reais(r.por_dia.livre), recorrentes_previstas: reais(r.por_dia.recorrentes),
           },

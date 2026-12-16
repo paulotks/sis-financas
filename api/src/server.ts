@@ -14,7 +14,7 @@ import { lerMetas, listarMetas, mesmaPosicao, metasDoMes } from "./metas.js";
 import { INVESTIMENTOS, patrimonio, posicoes, registrarSaldos } from "./patrimonio.js";
 import { ErroPluggy, pluggy } from "./pluggy.js";
 import { chaveDe, deveCobrar } from "./recorrentes.js";
-import { diasDoMes, faltaParaMetas, fechadosAntes, mediana, MESES_ACUMULADO, nivelDo, projetar, somarMes } from "./ritmo.js";
+import { diasDoMes, faltaParaMetas, fechadosAntes, mediana, MESES_ACUMULADO, nivelDo, projetarMes, somarMes } from "./ritmo.js";
 import { salvarConexao, sincronizar, sincronizarAtualizados } from "./sync.js";
 import {
   BASE_RESUMO, diasComDado, ENTRADA, ESTORNO, fimDoMes, GASTO, gastosPorCategoria, historicoPF, LANCAMENTOS, listarRecorrentes, naoApareceuPF,
@@ -750,15 +750,20 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const lista = situacao === "aberto" ? listarRecorrentes("PF", hoje) : [];
   // a atrasada do mês passado ainda vem: também desconta
   const recorrentes = somar(lista.filter((r) => deveCobrar(r) && r.a_lancar.slice(0, 7) <= mes).map((r) => r.valor));
-  const gastoEntre = (de: string, ate: string) =>
-    (db.prepare(`SELECT COALESCE(SUM(${GASTO}),0) AS total ${BASE_RESUMO}`).get(de, ate, "PF") as { total: number }).total;
+  // conta fixa = cobrança de recorrente (a ignorada não é), parcela ou o resto da fatura manual; o resto é o dia a dia
+  const cobrancasFixas = new Set(lista.filter((r) => r.status !== "ignorada").flatMap((r) => r.cobrancas.map((c) => c.id)));
+  const gastoEntre = (de: string, ate: string, fixa?: boolean) =>
+    somar((db.prepare(`SELECT l.id, COALESCE(l.total_parcelas, 0) AS parcelas, ${GASTO} AS gasto ${BASE_RESUMO}`).all(de, ate, "PF") as { id: string; parcelas: number; gasto: number | null }[])
+      .filter((l) => fixa === undefined || fixa === (cobrancasFixas.has(l.id) || l.parcelas > 1 || l.id.startsWith("resto-")))
+      .map((l) => l.gasto));
   const diasNoMes = diasDoMes(mes), dados_ate = ultimoDiaComDado(hoje), dia = diasComDado(mes, dados_ate);
-  const projecao = situacao === "aberto"
-    ? projetar({
-        gastoAteODia: gastoEntre(`${mes}-01`, dados_ate), dia, diasNoMes, jaLancado: saidas,
-        depoisDoDia: anteriores.map((t) => gastoEntre(`${t.mes}-${String(dia + 1).padStart(2, "0")}`, fimDoMes(t.mes))),
-      })
-    : null;
+  const parte = (fixa?: boolean) => ({
+    gastoAteODia: gastoEntre(`${mes}-01`, dados_ate, fixa), jaLancado: gastoEntre(`${mes}-01`, fimDoMes(mes), fixa),
+    depoisDoDia: anteriores.map((t) => gastoEntre(`${t.mes}-${String(dia + 1).padStart(2, "0")}`, fimDoMes(t.mes), fixa)),
+  });
+  const fixas = situacao === "aberto" ? gastoEntre(`${mes}-01`, fimDoMes(mes), true) + recorrentes : 0;
+  const diaADia = situacao === "aberto" ? parte(false) : null;
+  const projecao = diaADia && projetarMes({ dia, diasNoMes, fixas, tudo: parte(), diaADia });
   const dias = diasNoMes - Number(hoje.slice(8)) + 1; // contando hoje
   const livre = (teto ?? 0) - saidas - recorrentes;
 
@@ -787,6 +792,10 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
     parcelas_previstas: situacao === "futuro" ? (previstasPF(hoje).get(mes) ?? 0) : 0, // fora do gasto
     nivel: contra && nivelDo(contra.gasto, orcado, contra.renda, metas),
     falta_metas: contra ? faltaParaMetas(contra.gasto, contra.renda, metas) : 0,
+    dia_a_dia: diaADia && {
+      fixas, gasto: diaADia.jaLancado, cabe: teto === null ? null : teto - fixas,
+      projecao: projecao && { min: projecao.min - fixas, max: projecao.max - fixas, media: projecao.media - fixas },
+    },
     por_dia: situacao === "aberto" && teto !== null ? { valor: Math.trunc(livre / dias), no_ritmo: projecao && Math.round((projecao.media - saidas) / dias), livre, dias, recorrentes } : null,
     acumulado: noFim.length ? { de: noFim[0].mes, ate: noFim.at(-1)!.mes, meses: noFim.length, entradas: ganho, gasto, sobra: ganho - gasto } : null,
     acima,

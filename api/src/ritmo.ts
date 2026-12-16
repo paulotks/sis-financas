@@ -60,6 +60,25 @@ export function projetar(p: { gastoAteODia: number; dia: number; diasNoMes: numb
   return { min, max, media: Math.round((min + max) / 2) };
 }
 
+/** Antes deste dia o dia a dia ainda não tem ritmo: ele começa devagar no mês e a projeção só dele errou para menos (de 12% a 43%). */
+export const DIA_SEPARAR = 10;
+
+type Parte = { gastoAteODia: number; depoisDoDia: number[]; jaLancado: number };
+
+/**
+ * O mês = contas fixas (recorrentes, parcelas, resto da fatura manual: já lançadas + as que ainda vêm) + o dia a dia no ritmo. Projetar o mês
+ * inteiro multiplica as fixas já pagas como se fossem cair de novo (errou para mais até 20% no dia 15). Na primeira semana vale o mês
+ * inteiro, com piso nas fixas.
+ */
+export function projetarMes(p: { dia: number; diasNoMes: number; fixas: number; tudo: Parte; diaADia: Parte }) {
+  const comum = { dia: p.dia, diasNoMes: p.diasNoMes };
+  const d = p.dia < DIA_SEPARAR ? null : projetar({ ...p.diaADia, ...comum });
+  const t = d ? { min: d.min + p.fixas, max: d.max + p.fixas } : projetar({ ...p.tudo, ...comum });
+  if (!t) return null;
+  const piso = p.fixas + p.diaADia.jaLancado, [min, max] = [Math.max(t.min, piso), Math.max(t.max, piso)];
+  return { min, max, media: Math.round((min + max) / 2) };
+}
+
 /** Quanto falta para sobrar o que as metas pedem; sem renda conhecida, não se sabe (0). */
 export const faltaParaMetas = (gasto: number, renda: number | null, metas: number) =>
   renda === null || metas <= 0 ? 0 : Math.max(0, gasto - (renda - metas));
