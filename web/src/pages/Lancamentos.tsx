@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, dataCurta, dinheiro, hoje, lerDinheiro, mesAtual, mesCurto, nomePluggy, porTipo, type Categoria, type Conta, type EdicaoLancManual, type Lancamento } from "../lib/api";
+import { AcoesAntecipado, FormAntecipado } from "../components/Antecipado";
 import ComprasDoEstorno from "../components/ComprasDoEstorno";
 import OferecerRegra from "../components/OferecerRegra";
 import SelectCategoria from "../components/SelectCategoria";
@@ -18,6 +19,7 @@ export default function Lancamentos() {
     pendentes: params.get("pendentes") === "1",
     estornos: params.get("estornos") === "1",
     sem_parcelas_antigas: params.get("parcelas") === "novas",
+    antecipados: params.get("antecipados") === "1",
     pessoa: params.get("pessoa") ?? "PF",
   };
   const set = (k: string, v: string | null) => {
@@ -58,7 +60,9 @@ export default function Lancamentos() {
   /** Saída de conta conectada (não cartão): pode ser o pagamento de um cartão manual (marca avulsa). */
   const podePagarCartao = (l: Lancamento) => cartoesManuais.length > 0 && !l.manual && l.conta_tipo !== "CREDIT" && l.valor_centavos < 0;
   const [marca, setMarca] = useState<Lancamento | null>(null); // acabou de virar Pagamento de fatura: de qual cartão manual?
+  const cartoesAntecipaveis = (contas.data?.contas ?? []).filter((c) => c.aceita_antecipado && !c.oculta);
   const [novo, setNovo] = useState(false);
+  const [antecipar, setAntecipar] = useState(false);
   const [editando, setEditando] = useState<string | null>(null); // lançamento manual com o formulário aberto
   // lançamento manual criado, editado ou apagado: tudo pode mudar (totais, regras, recorrentes)
   const recarregar = () => qc.invalidateQueries();
@@ -79,7 +83,7 @@ export default function Lancamentos() {
       qc.setQueryData<{ itens: Lancamento[]; total: number }>(chave, (old) => old && { ...old, itens: old.itens.map((l) => novos.get(l.id) ?? l) });
       const pagouCartao = d.categoria_id !== undefined && d.categoria_id === pagamentoDeFatura && podePagarCartao(lancamento);
       if (d.categoria_id !== undefined) setMarca(pagouCartao ? lancamento : null);
-      if (d.categoria_id !== undefined) setOferta(d.categoria_id && !semRegra && !pagouCartao && lancamento.descricao_original ? lancamento : null);
+      if (d.categoria_id !== undefined) setOferta(d.categoria_id && !semRegra && !pagouCartao && !lancamento.antecipado && lancamento.descricao_original ? lancamento : null);
       if (d.paga_conta_id) setAviso(`Marcado como pagamento de ${cartoesManuais.find((c) => c.id === d.paga_conta_id)?.nome ?? "cartão manual"}.`);
       if (semRegra) {
         setEstorno(null);
@@ -99,7 +103,7 @@ export default function Lancamentos() {
   const itens = antigas ? [...(lista.data?.itens ?? [])].reverse() : lista.data?.itens ?? [];
   // no celular os filtros além da busca ficam recolhidos; o botão diz quantos estão ligados
   const [verFiltros, setVerFiltros] = useState(false);
-  const ligados = [filtros.conta, filtros.categoria, filtros.pessoa !== "PF" || undefined, filtros.pendentes || undefined, filtros.estornos || undefined, filtros.sem_parcelas_antigas || undefined, params.get("todos")].filter(Boolean).length;
+  const ligados = [filtros.conta, filtros.categoria, filtros.pessoa !== "PF" || undefined, filtros.pendentes || undefined, filtros.estornos || undefined, filtros.sem_parcelas_antigas || undefined, filtros.antecipados || undefined, params.get("todos")].filter(Boolean).length;
   const t = totais.data;
 
   return (
@@ -110,7 +114,11 @@ export default function Lancamentos() {
         {manuais.length > 0 && (
           <button className="botao secundario" aria-expanded={novo} onClick={() => setNovo(!novo)}>{novo ? "Fechar" : "Novo lançamento"}</button>
         )}
+        {cartoesAntecipaveis.length > 0 && (
+          <button className="botao secundario" aria-expanded={antecipar} title="Lançar uma compra do cartão antes de o banco mandar" onClick={() => setAntecipar(!antecipar)}>{antecipar ? "Fechar" : "Antecipar compra"}</button>
+        )}
       </header>
+      {antecipar && <FormAntecipado cartoes={cartoesAntecipaveis} categorias={categorias.data ?? []} onPronto={(texto) => (setAviso(texto), recarregar())} />}
       {novo && (
         <FormLancManual
           contas={manuais}
@@ -175,6 +183,12 @@ export default function Lancamentos() {
           <input type="checkbox" name="parcelas" checked={filtros.sem_parcelas_antigas} onChange={(e) => set("parcelas", e.target.checked ? "novas" : null)} />
           Esconder parcelas antigas
         </label>
+        {(cartoesAntecipaveis.length > 0 || filtros.antecipados) && (
+          <label className="check extra" title="Compras lançadas antes de o banco mandar, que ainda esperam por ele ou por você">
+            <input type="checkbox" name="antecipados" checked={filtros.antecipados} onChange={(e) => set("antecipados", e.target.checked ? "1" : null)} />
+            Só antecipados
+          </label>
+        )}
         <label className="check extra">
           <input type="checkbox" name="todos" checked={!!params.get("todos")} onChange={(e) => set("todos", e.target.checked ? "1" : null)} />
           Todos os meses
@@ -219,8 +233,16 @@ export default function Lancamentos() {
                   editando={editando === l.id}
                   onEditar={() => setEditando(editando === l.id ? null : l.id)}
                   onApagar={() => apagar.mutate(l)}
+                  onAviso={setAviso}
                 />
-                {editando === l.id && (
+                {editando === l.id && l.antecipado && (
+                  <tr>
+                    <td colSpan={6}>
+                      <FormAntecipado l={l} cartoes={[]} categorias={categorias.data ?? []} onPronto={(texto) => (setEditando(null), setAviso(texto), recarregar())} />
+                    </td>
+                  </tr>
+                )}
+                {editando === l.id && l.manual && (
                   <tr>
                     <td colSpan={6}>
                       <FormLancManual
@@ -311,7 +333,7 @@ function daCompra(l: Lancamento) {
   return [l.cartao_final && `final ${l.cartao_final}`, quando].filter(Boolean).join(" · ");
 }
 
-function Linha({ l, categorias, onSalvar, aberto, onEstorno, pagaCartao, editando, onEditar, onApagar }: {
+function Linha({ l, categorias, onSalvar, aberto, onEstorno, pagaCartao, editando, onEditar, onApagar, onAviso }: {
   l: Lancamento;
   aberto: boolean;
   onEstorno: () => void;
@@ -321,6 +343,7 @@ function Linha({ l, categorias, onSalvar, aberto, onEstorno, pagaCartao, editand
   editando: boolean;
   onEditar: () => void;
   onApagar: () => void;
+  onAviso: (texto: string) => void;
 }) {
   const [desc, setDesc] = useState(l.descricao);
   useEffect(() => setDesc(l.descricao), [l.descricao]);
@@ -372,9 +395,10 @@ function Linha({ l, categorias, onSalvar, aberto, onEstorno, pagaCartao, editand
           {daCompra(l) && <span title="Cartão e horário da compra (Brasília)">{daCompra(l)}</span>}
           {l.total_parcelas && l.total_parcelas > 1 && <span className="selo">{l.parcela}/{l.total_parcelas}</span>}
           {l.status === "PENDING" && <span className="selo">pendente no banco</span>}
-          {l.status === "REMOVIDO" && <span className="selo" title="O banco não devolve mais este lançamento; não entra no resumo">removido pelo banco</span>}
+          {l.status === "REMOVIDO" && !l.antecipado && <span className="selo" title="O banco não devolve mais este lançamento; não entra no resumo">removido pelo banco</span>}
           {l.estorno && <button className="link" aria-expanded={aberto} onClick={onEstorno}>De qual compra?</button>}
           {pagaCartao && <span className="selo" title="Marcado à mão: paga a fatura deste cartão manual">paga {pagaCartao}</span>}
+          {(l.antecipado || l.juntou) && <AcoesAntecipado l={l} editando={editando} onEditar={onEditar} onAviso={onAviso} />}
           {l.manual && (
             <>
               <span className="selo" title="Lançado à mão, em conta fora do Open Finance">manual{l.fatura_mes && ` · fatura ${mesCurto(l.fatura_mes)}`}</span>

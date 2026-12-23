@@ -97,11 +97,17 @@ export function juntar(antecipado: string, oficial: string) {
   db.prepare("UPDATE antecipados SET oficial_id = ?, conferir = 0, herdou = ? WHERE id = ?").run(oficial, JSON.stringify(herdou.map(([nome]) => nome)), antecipado);
 }
 
-/** "Não é esta": devolve à oficial o que ela herdou (menos o que foi mudado depois) e o par não se forma mais. */
-export function separar(antecipado: string) {
+/** Tira da oficial o que ela herdou, menos o que foi mudado depois. */
+function devolver(antecipado: string) {
   const { oficial_id, herdou } = db.prepare("SELECT oficial_id, herdou FROM antecipados WHERE id = ?").get(antecipado) as { oficial_id: string; herdou: string };
   const a = editavel(antecipado), o = editavel(oficial_id);
   for (const nome of JSON.parse(herdou) as string[]) if (CAMPOS[nome].igual(a, o)) gravar(oficial_id, CAMPOS[nome].tirar(o));
+  return oficial_id;
+}
+
+/** "Não é esta": devolve à oficial o que ela herdou (menos o que foi mudado depois) e o par não se forma mais. */
+export function separar(antecipado: string) {
+  const oficial_id = devolver(antecipado);
   db.prepare("INSERT OR IGNORE INTO antecipados_separados (antecipado_id, oficial_id) VALUES (?, ?)").run(antecipado, oficial_id);
   db.prepare("UPDATE antecipados SET oficial_id = NULL, conferir = 0, herdou = '[]' WHERE id = ?").run(antecipado);
 }
@@ -125,6 +131,9 @@ export function conciliar(contaId: string) {
   const { banco } = db.prepare("SELECT cx.banco FROM contas ct LEFT JOIN conexoes cx ON cx.item_id = ct.item_id WHERE ct.id = ?").get(contaId) as { banco: string | null };
   const meus = "id IN (SELECT id FROM lancamentos WHERE conta_id = ?)";
   if (!db.prepare(`SELECT 1 FROM antecipados WHERE ${meus}`).get(contaId)) return;
+  // a oficial sumiu do banco: sem devolver, a que vier no lugar dela traria o herdado como se fosse edição própria
+  const sumiram = db.prepare(`SELECT id FROM antecipados WHERE ${meus} AND conferir = 0 AND EXISTS (SELECT 1 FROM lancamentos WHERE id = oficial_id AND status = 'REMOVIDO')`);
+  for (const { id } of sumiram.all(contaId) as { id: string }[]) devolver(id);
   db.prepare(
     `UPDATE antecipados SET oficial_id = NULL, conferir = 0, herdou = '[]'
      WHERE ${meus} AND (oficial_id IS NULL OR conferir = 1 OR EXISTS (SELECT 1 FROM lancamentos WHERE id = oficial_id AND status = 'REMOVIDO'))`,

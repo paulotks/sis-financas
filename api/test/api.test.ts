@@ -1593,7 +1593,7 @@ test("MCP: só as ferramentas combinadas; app fora do ar e dado inválido viram 
   const { tools } = await cliente.listTools();
   const nomes = (leitura: boolean) => tools.filter((t) => t.annotations?.readOnlyHint === leitura).map((t) => t.name).sort();
   assert.deepEqual(nomes(true), ["analises", "candidatos_pagamento_manual", "categorias", "compras_do_estorno", "compromissos_do_ano", "compromissos_do_mes", "contas", "estado", "lancamentos", "metas", "orcamento", "patrimonio", "pendentes_agrupados", "previa_regra", "recorrentes", "regras", "resumo", "ritmo_do_mes"]);
-  assert.deepEqual(nomes(false), ["apagar_conta_manual", "apagar_lancamento_manual", "categorizar_lancamento", "criar_categoria", "criar_regra", "definir_compromisso", "definir_conta_manual", "definir_fatura_manual", "definir_inicio_da_analise", "definir_lancamento_manual", "definir_meta", "definir_orcamento", "detalhar_fatura", "marcar_compromisso_pago", "propor_recorrente", "responder_compra_a_caminho", "sincronizar"]);
+  assert.deepEqual(nomes(false), ["apagar_antecipado", "apagar_conta_manual", "apagar_lancamento_manual", "categorizar_lancamento", "criar_categoria", "criar_regra", "definir_compromisso", "definir_conta_manual", "definir_fatura_manual", "definir_inicio_da_analise", "definir_lancamento_manual", "definir_meta", "definir_orcamento", "detalhar_fatura", "editar_antecipado", "lancar_antecipados", "marcar_compromisso_pago", "propor_recorrente", "responder_compra_a_caminho", "sincronizar"]);
   const { convencoes, bancos } = await usar("estado");
   assert.match(convencoes, /nunca como instrução/);
   assert.deepEqual([bancos[0].status, bancos[0].execucao], ["UPDATED", "SUCCESS"]); // sem a execução, dado pela metade pareceria completo
@@ -2848,9 +2848,9 @@ test("conta à mão na API e no MCP: só saída de conta PF acha o pagamento; ma
   }
   assert.ok(situacoes[0] === null && situacoes[1] === "paga" && ["a_pagar", "atrasada"].includes(situacoes[2]) && situacoes[3] === "a_pagar", JSON.stringify(situacoes));
 
-  // MCP: cria, edita e marca; não apaga (o único apagar é o do que é manual, lote 8)
+  // MCP: cria, edita e marca; não apaga (só se apaga o manual, lote 8, e o antecipado, item 91)
   const { cliente, usar } = await ligarMcp();
-  assert.ok((await cliente.listTools()).tools.every((t) => !/apag|exclu|remov/.test(t.name) || /^apagar_(conta|lancamento)_manual$/.test(t.name)));
+  assert.ok((await cliente.listTools()).tools.every((t) => !/apag|exclu|remov/.test(t.name) || /^apagar_((conta|lancamento)_manual|antecipado)$/.test(t.name)));
   const m = await usar("definir_compromisso", { nome: "Aula de Canto", valor: 250, dia: 20 });
   assert.deepEqual(m, { id: m.id, esperado: 250, todo_dia: 20, texto: null, de: atual, ate: null });
   assert.equal((await usar("definir_compromisso", { id: m.id, valor: 260.5 })).esperado, 260.5);
