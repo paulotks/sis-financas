@@ -108,15 +108,20 @@ export interface ApagarContaManual {
   total: number; // centavos, com sinal
 }
 
+/** Uma compra parcelada dentro de um aumento: valor de cada parcela (centavos) e quantas. */
+export interface Parcelada {
+  valor: number;
+  parcelas: number;
+}
 /** Aumento do limite usado que os lançamentos ainda não explicam. Centavos, positivos. */
 export interface AumentoDoLimite {
   data: string; // dia da leitura do limite; com a conta, é a chave da resposta
   dia: string; // a véspera: o dia (e o mês) em que conta como gasto
   aumento: number; // o do intervalo inteiro
   valor: number; // o que ainda não chegou
-  parcelas: number | null; // a resposta: 0 = não é compra, 1 = à vista, N = parcelada; nulo = sem resposta
+  resposta: { compra: boolean; parceladas: Parcelada[] } | null; // o que não está nas parceladas é à vista; nulo = sem resposta
   espera: boolean; // grande demais para somar sem resposta
-  soma: number; // o que entra no gasto do mês: tudo, uma parcela ou nada
+  soma: number; // o que entra no gasto do mês: o à vista e uma parcela de cada parcelada, ou nada
 }
 /** Compras a caminho de um cartão. É estimativa: não é lançamento, não tem categoria. */
 export interface ACaminho {

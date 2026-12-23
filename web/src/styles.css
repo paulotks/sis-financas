@@ -216,8 +216,10 @@ code { font-size: var(--fs-2); color: var(--texto-2); }
 .a-caminho { margin-bottom: 14px; }
 .a-caminho ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .a-caminho .linha { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
-.a-caminho form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
-.a-caminho form input { width: 72px; font: inherit; color: var(--texto); background: var(--painel-2); border: 1px solid var(--borda); border-radius: var(--raio-p); padding: 6px 8px; }
+.a-caminho form { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; }
+.a-caminho .parcelada { display: flex; align-items: center; gap: 8px; }
+.a-caminho form input.valor { width: 110px; }
+.a-caminho form input { width: 64px; font: inherit; color: var(--texto); background: var(--painel-2); border: 1px solid var(--borda); border-radius: var(--raio-p); padding: 6px 8px; }
 .a-caminho summary { cursor: pointer; }
 .painel-topo a { text-decoration: none; font-size: var(--fs-3); }
 .barras { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

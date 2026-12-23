@@ -9,7 +9,7 @@ import { z } from "zod";
 import { GRUPOS } from "./grupos.js";
 import { chaveDe } from "./recorrentes.js"; // função pura, sem base
 import type {
-  ACaminhoDoMes, Analises, ApagarContaManual, CandidatosDoCartao, FaturaManual, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, ContaLinha, Contas, Lancamento, LancamentoEditado, ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio,
+  ACaminhoDoMes, Analises, ApagarContaManual, AumentoDoLimite, CandidatosDoCartao, FaturaManual, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, ContaLinha, Contas, Lancamento, LancamentoEditado, ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio,
   PreviaRegra, Recorrente, Regra, RegraCriada, Resumo, Ritmo, Sincronizacao, TotaisLancamentos,
 } from "./tipos.js"; // o formato das respostas da API; só tipo, some na compilação
 
@@ -71,8 +71,9 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
 - Compras a caminho (compras_a_caminho, em resumo e ritmo_do_mes): há cartão cujas compras chegam dias depois, mas o limite já as conta. É
   estimativa pelo aumento do limite, contada no dia anterior a ele, e o total JÁ ESTÁ no gasto e nas saídas: não some de novo (nem com
   ainda_nao_apareceu_ate, que não as inclui). Não é lançamento, não tem categoria nem loja: não procure nem lance; some sozinha quando a
-  compra chega. Aumento acima de R$ 500 com espera_resposta: true está FORA do gasto até o Paulo dizer se foi à vista ou parcelada: pergunte
-  a ele e, com o ok, use responder_compra_a_caminho ("não é compra" e desfazer, só ele, no Resumo). Parcelada conta só uma parcela no mês.
+  compra chega. Aumento acima de R$ 500 com espera_resposta: true está FORA do gasto até o Paulo dizer o que foi: pode ser uma
+  compra ou várias juntas. Pergunte quais são parceladas (valor da parcela e quantas) e, com o ok, use responder_compra_a_caminho; o resto conta
+  à vista, e de cada parcelada só uma parcela pesa no mês. "Não é compra" e desfazer, só ele, no Resumo.
   total null = saldo velho ou sincronização com erro: não dá para saber, e o gasto pode estar menor que o real.
 - Recorrentes: uma linha por cobrança (o mesmo lugar pode ter várias). Sugestão e confirmada contam no alarme; ignorada ("não é recorrente"),
   cancelada ("cancelei") e parada, não. atrasada = a próxima cobrança já devia estar nos dados do banco e não veio (o banco já mandou dados
@@ -129,7 +130,7 @@ const enxugarACaminho = (d: ACaminhoDoMes) => d.cartoes.map((c) => ({
   conta_id: c.conta_id, cartao: c.nome, total: c.aumentos && reais(c.aumentos.reduce((s, a) => s + a.soma, 0)),
   aumentos: c.aumentos?.map((a) => ({
     data: a.data, conta_no_dia: a.dia, valor: reais(a.valor), no_gasto: reais(a.soma), ...(a.espera && { espera_resposta: true }),
-    ...(a.parcelas !== null && { resposta: a.parcelas === 0 ? "não é compra" : a.parcelas === 1 ? "à vista" : `parcelada em ${a.parcelas}` }),
+    ...(a.resposta && { resposta: !a.resposta.compra ? "não é compra" : { parceladas: a.resposta.parceladas.map((p) => ({ valor_da_parcela: reais(p.valor), parcelas: p.parcelas })), resto: "à vista" } }),
   })) ?? null,
 }));
 
@@ -945,18 +946,22 @@ export function criarServidor(base: string) {
   servidor.registerTool(
     "responder_compra_a_caminho",
     {
-      description: "Diz se um aumento do limite (compras_a_caminho, em ritmo_do_mes ou resumo) foi compra à vista ou parcelada: à vista soma inteiro no gasto do mês, parcelada em N soma um N avos. Responder de novo troca. Só com o ok do Paulo; \"não é compra\" e desfazer, só ele, na tela Resumo.",
+      description: "Diz de que compras é feito um aumento do limite (compras_a_caminho, em ritmo_do_mes ou resumo). Liste as parceladas, cada uma com o valor da parcela e o número de parcelas; o que sobrar do aumento conta à vista (sem parceladas = tudo à vista). No mês entram o à vista e uma parcela de cada. Responder de novo troca a lista inteira. Só com o ok do Paulo; \"não é compra\" e desfazer, só ele, na tela Resumo.",
       inputSchema: {
         conta_id: z.string().uuid().describe("conta_id vindo de compras_a_caminho"),
         data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("data do aumento, vinda de compras_a_caminho"),
-        parcelas: z.number().int().min(1).max(48).describe("1 = à vista; N = parcelada em N"),
+        parceladas: z.array(z.object({
+          valor_da_parcela: z.number().positive().max(1e9).describe("em reais"),
+          parcelas: z.number().int().min(2).max(48),
+        })).max(20).describe("[] = tudo à vista"),
       },
       annotations: TROCA,
     },
     (a) =>
       tentar(async () => {
-        await chamar<Ok>("PUT", "/api/a-caminho", a);
-        return { respondido: true, parcelas: a.parcelas };
+        const parceladas = a.parceladas.map((p) => ({ valor: Math.round(p.valor_da_parcela * 100), parcelas: p.parcelas }));
+        const r = await chamar<AumentoDoLimite>("PUT", "/api/a-caminho", { conta_id: a.conta_id, data: a.data, compra: true, parceladas, pelo_mcp: true });
+        return { respondido: true, aumento: reais(r.valor), no_gasto: reais(r.soma) };
       }),
   );
 

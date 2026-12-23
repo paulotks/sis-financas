@@ -7,7 +7,8 @@ import { z, ZodError } from "zod";
 import { candidatosPara, compromissosDoAno, compromissosDoMes, lerCadastros, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
 import { copiaDoDia, db, migrar, simplificar, transacao } from "./db.js";
 import { env } from "./env.js";
-import { comprasACaminhoDosCartoes } from "./a-caminho.js";
+import { horaLocal } from "./adaptadores.js";
+import { comprasACaminhoDosCartoes, RUIDO, totalDasParceladas } from "./a-caminho.js";
 import { faltasDosCartoes } from "./faltas.js";
 import { GRUPOS } from "./grupos.js";
 import { tipoDeLoja } from "./mcc.js";
@@ -23,7 +24,7 @@ import {
 } from "./totais.js";
 import { carregarRegras, limparCacheCategorias, NOMES_FIXOS, previaDaRegra, PRIORIDADE_PADRAO, reaplicarRegras, regraIgual } from "./categorizar.js";
 import type {
-  Analises, ApagarContaManual, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
+  Analises, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
   MetaLinha, Metas, Ok, Orcamento, Patrimonio, PreviaRegra, Recorrente, Regra, RegraCriada, RegraLinha, ResultadoSync, Resumo, Ritmo, Sincronizacao,
   TotaisLancamentos,
 } from "./tipos.js";
@@ -378,23 +379,24 @@ const SELECT_LANC = `
          l.notas, l.tags, l.ignorado, l.mcc, l.fatura_mes, l.paga_conta_id, ct.item_id IS NULL AS manual, l.id LIKE 'resto-%' AS resto,
          json_extract(l.bruto, '$.creditCardMetadata.cardNumber') AS cartao_final,
          COALESCE(json_extract(l.bruto, '$.creditCardMetadata.transactionDateTime'), json_extract(l.bruto, '$.creditCardMetadata.purchaseDate')) AS compra_utc,
+         (SELECT banco FROM conexoes WHERE item_id = ct.item_id) AS banco,
          COALESCE(ct.apelido, ct.nome) AS conta, ct.tipo AS conta_tipo, ct.pessoa,
          cat.nome AS categoria, cat.cor AS categoria_cor, cat.grupo AS categoria_grupo,
          ${SOMA} AS soma, ${ESTORNO} AS estorno
   ${LANCAMENTOS}`;
 
 /** Data e hora da compra em Brasília (UTC−3, sem horário de verão desde 2019). Meia-noite em UTC ou em Brasília é só a data: o banco não mandou a hora. */
-function compraEm(utc: unknown): string | null {
+function compraEm(utc: unknown, banco: string | null): string | null {
   if (typeof utc !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(utc)) return null;
   if (/T0[03]:00:00(\.0+)?Z$/.test(utc)) return utc.slice(0, 10);
   const ms = Date.parse(utc);
-  return Number.isNaN(ms) ? null : new Date(ms - 3 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+  return Number.isNaN(ms) ? null : new Date(ms - (horaLocal(banco) ? 0 : 3) * 3600_000).toISOString().slice(0, 16).replace("T", " ");
 }
 
-const formatarLanc = ({ compra_utc, ...r }: Record<string, unknown>): Lancamento => ({
+const formatarLanc = ({ compra_utc, banco, ...r }: Record<string, unknown>): Lancamento => ({
   ...r,
   tipo_de_loja: tipoDeLoja(r.mcc as number | null),
-  compra_em: compraEm(compra_utc),
+  compra_em: compraEm(compra_utc, banco as string | null),
   tags: JSON.parse(String(r.tags ?? "[]")),
   ignorado: !!r.ignorado,
   soma: !!r.soma,
@@ -739,25 +741,38 @@ app.get("/api/compromissos/manuais/:id/candidatos", async (req): Promise<Candida
 
 // ---------------- compras a caminho: a resposta sobre um aumento do limite (a conta fica em a-caminho.ts) ----------------
 
-/** parcelas: 0 = não é compra, 1 = à vista, N = parcelada em N; null = desfaz a resposta. */
-app.put("/api/a-caminho", async (req): Promise<Ok> => {
-  const d = z.object({ conta_id: z.string().max(100), data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), parcelas: z.number().int().min(0).max(48).nullable() }).parse(req.body);
-  const { aumento } = ouNaoEncontrado(comprasACaminhoDosCartoes(diaDeHoje()).find((c) => c.conta_id === d.conta_id)?.aumentos?.find((a) => a.data === d.data), "aumento do limite à espera da compra");
-  if (d.parcelas === null) db.prepare("DELETE FROM respostas_aumento WHERE conta_id = ? AND data = ?").run(d.conta_id, d.data);
+/**
+ * compra: true = é compra (com as `parceladas` que houver; o resto é à vista), false = não é, null = desfaz. `pelo_mcp`: só diz que é
+ * compra, e nunca por cima do "não é compra", que é decisão da tela.
+ */
+app.put("/api/a-caminho", async (req): Promise<AumentoDoLimite> => {
+  const d = z.object({
+    conta_id: z.string().max(100), data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), compra: z.boolean().nullable(),
+    parceladas: z.array(z.object({ valor: z.number().int().positive().max(1e11), parcelas: z.number().int().min(2).max(48) })).max(20).default([]),
+    pelo_mcp: z.boolean().default(false),
+  }).parse(req.body);
+  const ler = () => comprasACaminhoDosCartoes(diaDeHoje()).find((c) => c.conta_id === d.conta_id)?.aumentos?.find((a) => a.data === d.data);
+  const antes = ouNaoEncontrado(ler(), "aumento do limite à espera da compra"), { aumento, resposta } = antes;
+  if (d.pelo_mcp && (!d.compra || resposta?.compra === false)) throw conflito('"não é compra" e desfazer são decisões do Paulo, na tela Resumo');
+  if (d.compra !== true && d.parceladas.length) throw erro400("parceladas só valem quando é compra");
+  if (totalDasParceladas(d.parceladas) > aumento + RUIDO) throw erro400("as parceladas (valor da parcela × parcelas) somam mais que o aumento do limite");
+  if (d.compra === null) db.prepare("DELETE FROM respostas_aumento WHERE conta_id = ? AND data = ?").run(d.conta_id, d.data);
   else
-    db.prepare("INSERT INTO respostas_aumento (conta_id, data, valor_centavos, parcelas) VALUES (?,?,?,?) ON CONFLICT (conta_id, data) DO UPDATE SET valor_centavos = excluded.valor_centavos, parcelas = excluded.parcelas")
-      .run(d.conta_id, d.data, aumento, d.parcelas);
-  return { ok: true };
+    db.prepare(
+      `INSERT INTO respostas_aumento (conta_id, data, aumento_centavos, parceladas) VALUES (?,?,?,?)
+       ON CONFLICT (conta_id, data) DO UPDATE SET aumento_centavos = excluded.aumento_centavos, parceladas = excluded.parceladas`,
+    ).run(d.conta_id, d.data, aumento, d.compra ? JSON.stringify(d.parceladas) : null);
+  return ler() ?? { ...antes, valor: 0, soma: 0, espera: false }; // com a resposta, uma compra que já chegou explicou tudo
 });
 
 // ---------------- ritmo: a renda aguenta o mês? (só PF) ----------------
 
-/** A recorrente do cartão que já está numa compra a caminho (mesmo cartão, até 3 dias do previsto, cabe no valor) não conta de novo. */
+/** A recorrente do cartão que já está numa compra a caminho (mesmo cartão, mesmo valor, até 3 dias do previsto) não conta de novo. */
 function semAsQueEstaoACaminho(lista: Recorrente[]) {
-  const livres = comprasACaminhoDosCartoes(diaDeHoje()).flatMap((c) => (c.aumentos ?? []).filter((a) => a.soma > 0).map((a) => ({ conta_id: c.conta_id, dia: a.dia, valor: a.soma })));
+  const livres = comprasACaminhoDosCartoes(diaDeHoje()).flatMap((c) => (c.aumentos ?? []).filter((a) => a.soma > 0).map((a) => ({ conta_id: c.conta_id, dia: a.dia, valor: a.valor })));
   return lista.filter((r) => {
-    const a = livres.find((x) => x.conta_id === r.conta_id && x.valor + 100 >= r.valor && Math.abs(Date.parse(x.dia) - Date.parse(r.a_lancar)) <= 3 * 86_400_000);
-    if (a) a.valor -= r.valor;
+    const a = livres.find((x) => x.conta_id === r.conta_id && Math.abs(x.valor - r.valor) <= RUIDO && Math.abs(Date.parse(x.dia) - Date.parse(r.a_lancar)) <= 3 * 86_400_000);
+    if (a) livres.splice(livres.indexOf(a), 1);
     return !a;
   });
 }

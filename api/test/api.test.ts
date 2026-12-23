@@ -74,7 +74,7 @@ const { detectarRecorrentes, mesSeguinte, chaveDe } = await import("../src/recor
 const { criarServidor } = await import("../src/mcp.js");
 const { fechamentoAbreOSeguinte, totalDaFatura } = await import("../src/adaptadores.js");
 const { casar, faturaManual, faturasDoCartao, linhasDeManuais, linhasDeRecorrentes, montarAno, normalizarTexto } = await import("../src/compromissos.js");
-const { faturasQueNaoFecham, menosDias, naoApareceu, pagamentosSemFatura, parcelasPrevistas } = await import("../src/faltas.js");
+const { faturasQueNaoFecham, menosDias, naoApareceu, pagamentosSemFatura, parcelasPrevistas, previstas: parcelasQueVem } = await import("../src/faltas.js");
 const { aumentosACaminho, maisDias } = await import("../src/a-caminho.js");
 const { faltaParaMetas, inicioDaAnalise, mediana, nivelDo, projetar, projetarMes, somarMes } = await import("../src/ritmo.js");
 const { chegaEm, precisaPorMes } = await import("../src/metas.js");
@@ -3234,7 +3234,10 @@ test("compras a caminho: sobe com o limite, desce quando a compra chega, nunca c
   assert.deepEqual(caminho(f, [{ data: "2031-04-10", valor: 9000, parcelas: 1 }]), [["05-01", 100, 100], ["05-03", 50, 50]]); // compra velha que só chegou agora
   assert.deepEqual([caminho([]), caminho(fotos(1000)), caminho(fotos(1000, 1000, 1000)), caminho(fotos(1000, 1000.9))], [[], [], [], []]); // sem mudança, ou só arredondamento
   assert.deepEqual(caminho(fotos(1000, 1000, 1000, 1080), [chegou(1, 80)]), []); // foto repetida (banco atrasado): a compra é do primeiro dia que mexeu
-  assert.deepEqual(caminho(fotos(1000, 1080, 1080, 1100), [chegou(3, 20)]), []); // já chegou compra de depois: a sobra pequena não é compra
+  assert.deepEqual(caminho(fotos(1000, 1080, 1080, 1100), [chegou(1, 70), chegou(3, 20)]), []); // chegou parte dele e compra de depois: a sobra não é compra
+  assert.deepEqual(caminho(fotos(1000, 1300, 1350), [chegou(3, 50)]), [["05-01", 300, 300]]); // só o dia de depois: o banco mandou fora de ordem
+  assert.deepEqual(caminho(fotos(1000, 1100, 1100, 1100), [chegou(3, 100)]), []); // recriada com data posterior
+  assert.deepEqual(caminho(fotos(1000, 1005, 1105), [chegou(1, 100)]), [["05-01", 5, 5]]); // o limite subiu 2 dias depois
   assert.deepEqual(caminho([{ data: "2031-05-31", saldo: 0 }, { data: "2031-06-01", saldo: 7000 }]), [["05-31", 70, 70]]); // virada: o aumento do dia 1º é do mês que fechou
   assert.equal(caminho(f, [], [], [], maio(11)).length, 2);
   assert.deepEqual(caminho(f, [], [], [], maio(12)), [["05-03", 50, 50]]); // passou do prazo: volta para o aviso
@@ -3245,8 +3248,19 @@ test("compras a caminho: pagamento e estorno não viram compra nem escondem a de
   assert.deepEqual(caminho(f), [["05-01", 100, 100], ["05-03", 50, 50]]); // perna do cartão ainda não chegou: a queda não abate nada
   assert.deepEqual(caminho(f, [], [credito(3, 760)]), [["05-01", 100, 100], ["05-02", 60, 60], ["05-03", 50, 50]]); // chegou: aparecem as do mesmo dia
   assert.deepEqual(caminho(f, [chegou(2, 60)], [credito(3, 760)]), [["05-01", 40, 40], ["05-02", 60, 60], ["05-03", 50, 50]]);
-  // compra maior que o pagamento no mesmo intervalo: o limite sobe, e a parte escondida aparece quando a perna chega
-  assert.deepEqual([caminho(fotos(1000, 1200, 1200)), caminho(fotos(1000, 1200, 1200), [], [credito(2, 100)])], [[["05-01", 200, 200]], [["05-01", 300, 300]]]);
+  // compra maior que o pagamento no mesmo intervalo: o limite só mostra a diferença; supor o resto faria pagamento virar compra
+  assert.deepEqual(caminho(fotos(1000, 1200, 1200), [], [credito(2, 100)]), [["05-01", 200, 200]]);
+  // a queda ainda não veio; veio antes do crédito; veio antes das fotos; fatura maior: sempre só a compra
+  assert.deepEqual(caminho(fotos(1000, 1050), [], [credito(1, 300)]), [["05-01", 50, 50]]);
+  assert.deepEqual(caminho(fotos(1000, 1050, 750), [], [credito(1, 300)]), [["05-01", 50, 50]]);
+  assert.deepEqual(caminho(fotos(1000, 700, 700, 750), [], [credito(3, 300)]), [["05-03", 50, 50]]);
+  assert.deepEqual(caminho(fotos(700, 750), [], [credito(1, 300)]), [["05-01", 50, 50]]);
+  assert.deepEqual(caminho(fotos(1500, 500, 500, 550, 550), [], [credito(4, 1000)]), [["05-03", 50, 50]]);
+  // as duas pernas com centavos de diferença explicam uma queda só; o crédito não derruba a resposta de outro aumento
+  assert.deepEqual(caminho(fotos(1000, 1000, 550), [], [credito(3, 500), credito(3, 499.99)]), [["05-02", 50, 50]]);
+  assert.deepEqual(caminho(fotos(1000, 1600), [], [credito(2, 300)], [{ data: maio(2), aumento: 60000, parceladas: [] }]), [["05-01", 600, 600]]);
+  // estorno perto do pagamento: o maior fica com a queda
+  assert.deepEqual(caminho(fotos(1000, 1100, 340), [], [credito(2, 30, false), credito(3, 760)]), [["05-01", 100, 100]]);
   // estorno: com a queda, explica a queda; sem queda, não vira compra
   assert.deepEqual(caminho(fotos(1000, 1100, 1070), [], [credito(3, 30, false)]), [["05-01", 100, 100]]);
   assert.deepEqual(caminho(fotos(1000, 1100, 1100), [], [credito(2, 30, false)]), [["05-01", 100, 100]]);
@@ -3256,17 +3270,38 @@ test("compras a caminho: pagamento e estorno não viram compra nem escondem a de
 test("compras a caminho: a parcelada ocupa o limite inteira e some quando chega a 1/n; o aumento grande espera a resposta", () => {
   const f = fotos(1000, 1900, 1920);
   const [grande] = aumentosACaminho(f, [], [], [], maio(3));
-  assert.deepEqual([grande.espera, grande.soma, grande.valor, grande.data, grande.parcelas], [true, 0, 90000, maio(2), null]);
+  assert.deepEqual([grande.espera, grande.soma, grande.valor, grande.data, grande.resposta], [true, 0, 90000, maio(2), null]);
   assert.deepEqual(caminho(fotos(1000, 1500)), [["05-01", 500, 500]]); // até R$ 500 soma direto
-  const resposta = (parcelas: number, valor = 90000) => [{ data: maio(2), valor, parcelas }];
-  assert.deepEqual([1, 9, 0].map((p) => caminho(f, [], [], resposta(p))[0]), [["05-01", 900, 900], ["05-01", 900, 100], ["05-01", 900, 0]]);
-  assert.equal(aumentosACaminho(f, [], [], resposta(9, 80000), maio(3))[0].espera, true); // o aumento mudou depois da resposta: pergunta de novo
-  // chegou a 1/9 de R$ 100: não sobra nada, com qualquer resposta
-  for (const p of [0, 1, 9]) assert.deepEqual(caminho(f, [chegou(1, 900, 9)], [], resposta(p)), [["05-02", 20, 20]]);
+  const em = (...ps: [valor: number, parcelas: number][]) => ps.map(([valor, parcelas]) => ({ valor: valor * 100, parcelas }));
+  const resposta = (parceladas: ReturnType<typeof em> | null, aumento = 900) => [{ data: maio(2), aumento: aumento * 100, parceladas }];
+  const respostas = [em(), em([100, 9]), em([100, 6]), null]; // à vista; 9x; 6x e o resto à vista; não é compra
+  assert.deepEqual(respostas.map((r) => caminho(f, [], [], resposta(r))[0][2]), [900, 100, 400, 0]);
+  assert.equal(aumentosACaminho(f, [], [], resposta(em([100, 8]), 800), maio(3))[0].espera, true); // o aumento mudou depois da resposta: pergunta de novo
+  // chegou a 1/9 de R$ 100: não sobra nada, com qualquer resposta ou sem nenhuma
+  for (const r of respostas) assert.deepEqual(caminho(f, [chegou(1, 900, 9)], [], resposta(r)), [["05-02", 20, 20]]);
   assert.deepEqual(caminho(f, [chegou(1, 900, 9)]), [["05-02", 20, 20]]);
-  // chegou a parcelada e sobrou uma compra à vista do mesmo dia: a resposta não a divide
-  assert.deepEqual(caminho(fotos(1000, 1900), [chegou(1, 860, 2)], [], resposta(2)), [["05-01", 40, 40]]);
-  assert.deepEqual(caminho(fotos(1000, 1900), [chegou(1, 30)], [], resposta(3)), [["05-01", 870, 290]]);
+  assert.deepEqual(caminho(fotos(1000, 1900), [chegou(1, 30)], [], resposta(em([290, 3]))), [["05-01", 870, 290]]); // chegou só a à vista
+  // respondeu à vista e chegou uma parcelada dali: a resposta estava errada, pergunta de novo
+  assert.equal(aumentosACaminho(fotos(1000, 2600), [chegou(1, 600, 2)], [], resposta(em(), 1600), maio(2))[0].espera, true);
+  // a parcelada que não coube no limite não esconde as outras compras
+  assert.deepEqual(caminho(fotos(1000, 1300), [chegou(1, 900, 9)]), [["05-01", 200, 200]]);
+  assert.deepEqual(caminho(fotos(1000, 1100, 1300), [chegou(2, 900, 9)]), [["05-02", 200, 200]]);
+  assert.deepEqual(caminho(fotos(1000, 1000, 1000, 1200), [chegou(3, 900, 9)]), [["05-03", 100, 100]]); // ali não dá para separar: sai só a parcela
+});
+
+test("compras a caminho: várias compras num aumento só; cada uma que chega tira só a dela", () => {
+  const f = fotos(1000, 2260), r = [{ data: maio(2), aumento: 126000, parceladas: [{ valor: 30000, parcelas: 2 }, { valor: 5000, parcelas: 12 }] }];
+  const compras = [chegou(1, 600, 2), chegou(1, 600, 12), chegou(1, 20), chegou(2, 10), chegou(1, 15), chegou(2, 15)], mes = [300, 50, 20, 10, 15, 15];
+  assert.deepEqual(caminho(f), [["05-01", 1260, 0]]);
+  // em qualquer ordem de chegada, o que falta é sempre a soma das que não chegaram (até R$ 1 já é arredondamento do limite)
+  for (const ordem of [[0, 1, 2, 3, 4, 5], [5, 4, 3, 2, 1, 0], [1, 2, 0, 5, 3, 4], [2, 0, 3, 1, 4, 5]])
+    for (let n = 0; n <= 6; n++) {
+      const falta = ordem.slice(n).reduce((t, i) => t + mes[i], 0);
+      assert.equal(caminho(f, ordem.slice(0, n).map((i) => compras[i]), [], r)[0]?.[2] ?? 0, falta, `${ordem} ${n}`);
+    }
+  // duas iguais: cada chegada tira uma; e os centavos da divisão ficam na 1ª
+  const iguais = [{ data: maio(2), aumento: 80000, parceladas: [{ valor: 10000, parcelas: 4 }, { valor: 10000, parcelas: 4 }] }];
+  assert.deepEqual([0, 1, 2].map((n) => caminho(fotos(1000, 1800), Array(n).fill(chegou(1, 400.08, 4)), [], iguais)[0]?.[2] ?? 0), [200, 100, 0]);
 });
 
 test("compras a caminho no app: mesmo total no Resumo, alarme, Orçamento, Análises e MCP; resposta, saldo velho, erro e outros bancos", async () => {
@@ -3309,21 +3344,30 @@ test("compras a caminho no app: mesmo total no Resumo, alarme, Orçamento, Anál
 
   // aumento grande: fora até responder; a resposta troca e se desfaz
   foto(0, 190000);
-  const responder = (parcelas: unknown, data = hoje, conta_id = cartao) => chamar("PUT", "/api/a-caminho", { conta_id, data, parcelas });
+  const responder = (compra: unknown, parceladas: unknown[] = [], data = hoje, conta_id = cartao) => chamar("PUT", "/api/a-caminho", { conta_id, data, compra, parceladas });
+  const x9 = { valor: 10000, parcelas: 9 }, x6 = { valor: 10000, parcelas: 6 };
   const somado = async () => (await ver()).resumo.saidas - zero.resumo.saidas;
   assert.equal(await somado(), 0);
   assert.equal((await ver()).falta, 110000); // o que espera resposta também não se repete no aviso
-  for (const [parcelas, total] of [[1, 90000], [9, 10000], [0, 0], [null, 0]] as const) {
-    assert.equal((await responder(parcelas)).status, 200);
-    assert.equal(await somado(), total, String(parcelas));
+  for (const [compra, parceladas, total] of [[true, [], 90000], [true, [x9], 10000], [true, [x6], 40000], [false, [], 0], [null, [], 0]] as const) {
+    const { status, d } = await responder(compra, [...parceladas]);
+    assert.deepEqual([status, d.soma, await somado()], [200, total, total]);
   }
-  assert.deepEqual([(await responder(1, doDia(-1))).status, (await responder(1, hoje, CARTAO)).status, (await responder(49)).status, (await responder(-1)).status], [404, 404, 400, 400]);
+  assert.deepEqual([(await responder(true, [], doDia(-1))).status, (await responder(true, [], hoje, CARTAO)).status], [404, 404]);
+  for (const ruim of [[true, [{ valor: 100, parcelas: 49 }]], [true, [{ valor: 100, parcelas: 1 }]], [true, [{ valor: -100, parcelas: 2 }]], [true, [x9, x6]], [false, [x9]], [9, []]] as const)
+    assert.equal((await responder(ruim[0], [...ruim[1]])).status, 400, JSON.stringify(ruim));
   const { cliente, usar } = await ligarMcp();
   const pelo = async () => [(await usar("ritmo_do_mes", { mes })).compras_a_caminho, (await usar("resumo", { meses: [mes] }))[0].compras_a_caminho];
   assert.deepEqual((await pelo()).map((x) => [x[0].total, x[0].aumentos[0].espera_resposta]), [[0, true], [0, true]]);
-  assert.ok((await usar("responder_compra_a_caminho", { conta_id: cartao, data: hoje, parcelas: 0 })).erro); // "não é compra", só na tela
-  assert.equal((await usar("responder_compra_a_caminho", { conta_id: cartao, data: hoje, parcelas: 9 })).respondido, true);
-  assert.deepEqual((await pelo()).map((x) => [x[0].total, x[0].aumentos[0].resposta]), [[100, "parcelada em 9"], [100, "parcelada em 9"]]);
+  const peloMcp = (parceladas: unknown[]) => usar("responder_compra_a_caminho", { conta_id: cartao, data: hoje, parceladas });
+  await responder(false); // "não é compra" é do Paulo: o MCP não responde por cima, nem diz isso, nem desfaz
+  assert.ok((await peloMcp([])).erro);
+  assert.equal((await chamar("PUT", "/api/a-caminho", { conta_id: cartao, data: hoje, compra: null, pelo_mcp: true })).status, 409);
+  assert.equal(await somado(), 0);
+  await responder(null);
+  assert.deepEqual(await peloMcp([{ valor_da_parcela: 100, parcelas: 9 }]), { respondido: true, aumento: 900, no_gasto: 100 });
+  const dita = { parceladas: [{ valor_da_parcela: 100, parcelas: 9 }], resto: "à vista" };
+  assert.deepEqual((await pelo()).map((x) => [x[0].total, x[0].aumentos[0].resposta]), [[100, dita], [100, dita]]);
   assert.match((await usar("estado")).convencoes, /JÁ ESTÁ no gasto/);
 
   // a 1/9 chegou: só ela conta
@@ -3339,8 +3383,8 @@ test("compras a caminho no app: mesmo total no Resumo, alarme, Orçamento, Anál
   assert.equal((await ver()).resumo.a_caminho.total, 0);
   novoLanc(banco, dia1, -50000, 20, { id: "perna1" });
   assert.equal((await ver()).resumo.a_caminho.total, 5000);
-  novoLanc(cartao, dia1, 50000, 20, { id: "perna2" });
-  assert.equal((await ver()).resumo.a_caminho.total, 5000);
+  novoLanc(cartao, dia1, 49950, 20, { id: "perna2" }); // com centavos de diferença, é o mesmo pagamento
+  assert.equal((await ver()).resumo.a_caminho.total, 4950);
   db.exec("DELETE FROM lancamentos WHERE id IN ('perna1','perna2'); DELETE FROM faturas WHERE id = 'fa'");
 
   // a assinatura do cartão que já está no limite não é prevista de novo
@@ -3350,7 +3394,19 @@ test("compras a caminho no app: mesmo total no Resumo, alarme, Orçamento, Anál
   const semAssinatura = await previstas();
   foto(0, 104000);
   assert.equal(await previstas(), semAssinatura - 4000);
+  foto(0, 112000); // outra compra, de outro valor: a assinatura continua prevista
+  assert.equal(await previstas(), semAssinatura);
   db.exec("DELETE FROM lancamentos WHERE id LIKE 'assina%'");
+
+  // este banco manda a hora de Brasília marcada como UTC; os outros, UTC de verdade
+  const dia01 = `${atual}-01`, mais = (n: number) => { const d = new Date(`${dia01}T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
+  novoLanc(cartao, dia01, -1000, MERCADO, { id: "hora", parcela: 2, total_parcelas: 3, bruto: JSON.stringify({ creditCardMetadata: { purchaseDate: `${dia01}T01:30:00.000Z` } }) });
+  const hora = async () => [(await pegar(`/api/lancamentos?conta_id=${cartao}&mes=${atual}`)).itens.find((l: any) => l.id === "hora").compra_em, parcelasQueVem(hoje).find((p) => p.conta_id === cartao)?.mes];
+  assert.deepEqual(await hora(), [`${dia01} 01:30`, mais(2)]);
+  conexao({ ...EM_ORDEM, banco: "260" });
+  assert.deepEqual(await hora(), [`${maisDias(dia01, -1)} 22:30`, mais(1)]);
+  conexao(EM_ORDEM);
+  db.exec("DELETE FROM lancamentos WHERE id = 'hora'");
 
   // não dá para saber: nada soma, e a resposta é nula, não zero
   foto(0, 112000);

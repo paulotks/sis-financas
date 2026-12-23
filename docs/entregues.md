@@ -11,7 +11,10 @@ Spec: [compras-a-caminho](specs/compras-a-caminho.md). Migração 19 (tabela `re
 
 - O gasto do mês passa a contar o que o limite do Cartão A já conta e os lançamentos ainda não, pelo **aumento** entre as fotos do limite. Linha própria
   no Resumo, com selo de estimativa e sem categoria; o mesmo total em alarme, Orçamento, Análises e MCP.
-- Aumento acima de R$ 500 espera a resposta na tela (à vista, parcelada em N, não é compra). O MCP responde só as duas primeiras.
+- Aumento acima de R$ 500 espera a resposta na tela (tudo à vista, a lista das parceladas com o resto à vista, ou
+  não é compra). De cada parcelada só uma parcela pesa no mês, e cada compra que chega tira só a dela. O MCP não diz nem desfaz "não é compra".
+- Pagamento só explica queda do limite: nunca vira compra.
+- A hora da compra no Cartão A aparecia 3 horas antes (o banco marca a hora de Brasília como UTC): peça `horaLocal`. Só exibição e previsão de parcelas.
 - O aviso do item 69 não repete esse dinheiro. Os outros bancos não mudam.
 - Conferido na cópia, dia a dia. De fora: ver "O que fica de fora" na spec.
 - Junto: o teste da projeção no último dia com dado falhava no fim do mês (o piso do já lançado passa a mandar); era do teste.

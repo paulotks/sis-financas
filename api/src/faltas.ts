@@ -1,7 +1,7 @@
 /**
  * O que o banco não mandou (regras em docs/specs/avisos.md). É aviso: nada daqui soma em gasto, projeção, nível, orçamento ou patrimônio.
  */
-import { totalDaFatura } from "./adaptadores.js";
+import { horaLocal, totalDaFatura } from "./adaptadores.js";
 import { comprasACaminhoDosCartoes } from "./a-caminho.js";
 import { db } from "./db.js";
 import { somarMes } from "./ritmo.js";
@@ -58,14 +58,16 @@ export function parcelasPrevistas(parcelas: Parcela[], hoje: string): Prevista[]
 /** De todos os cartões. Quem usa escolhe o que conta: o limite conta até o lançamento ignorado. */
 export const previstas = (hoje: string) =>
   parcelasPrevistas(
-    db.prepare(
+    (db.prepare(
       `SELECT l.id, l.conta_id, l.data, -l.valor_centavos AS valor, l.parcela, l.total_parcelas AS total,
-         date(json_extract(l.bruto, '$.creditCardMetadata.purchaseDate'), '-3 hours') AS compra
-       FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id
+         date(json_extract(l.bruto, '$.creditCardMetadata.purchaseDate'), '-3 hours') AS compra,
+         date(json_extract(l.bruto, '$.creditCardMetadata.purchaseDate')) AS compra_local, cx.banco
+       FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id LEFT JOIN conexoes cx ON cx.item_id = ct.item_id
        WHERE ct.tipo = 'CREDIT' AND l.valor_centavos < 0 AND l.total_parcelas > 1 AND l.parcela >= 1 AND l.status IS NOT 'REMOVIDO'
          AND l.data >= date(?, '-6 months') AND compra IS NOT NULL
        ORDER BY l.data`,
-    ).all(hoje) as unknown as Parcela[],
+    ).all(hoje) as unknown as (Parcela & { compra_local: string; banco: string | null })[])
+      .map(({ compra_local, banco, ...p }) => ({ ...p, compra: horaLocal(banco) ? compra_local : p.compra })),
     hoje,
   );
 

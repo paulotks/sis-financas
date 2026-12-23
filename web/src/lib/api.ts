@@ -1,7 +1,7 @@
 // Chamadas da API local. Valores sempre em centavos (saída negativa).
 // O formato das respostas é o da própria API (api/src/tipos.ts): campo renomeado lá vira erro de tipo aqui.
-import type { Analises, ApagarContaManual, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Lancamento, LancamentoEditado } from "../../../api/src/tipos";
-import type { ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio, Posicao, PreviaRegra, Recorrente, Regra, RegraCriada } from "../../../api/src/tipos";
+import type { Analises, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Lancamento, LancamentoEditado } from "../../../api/src/tipos";
+import type { ListaLancamentos, Meta, Metas, Ok, Orcamento, Parcelada, Patrimonio, Posicao, PreviaRegra, Recorrente, Regra, RegraCriada } from "../../../api/src/tipos";
 import type { ResultadoSync, Resumo, Ritmo, Sentido, Sincronizacao, TotaisLancamentos } from "../../../api/src/tipos";
 export type * from "../../../api/src/tipos";
 
@@ -121,8 +121,8 @@ export const api = {
 
   resumo: (mes: string, pessoa = "PF") => req<Resumo>("GET", `/api/resumo${qs({ mes, pessoa })}`),
 
-  /** parcelas: 0 = não é compra, 1 = à vista, N = parcelada; null desfaz. */
-  responderACaminho: (d: { conta_id: string; data: string; parcelas: number | null }) => req<Ok>("PUT", "/api/a-caminho", d),
+  /** compra: false = não é compra, null = desfaz; o que não está nas parceladas é à vista. */
+  responderACaminho: (d: { conta_id: string; data: string; compra: boolean | null; parceladas?: Parcelada[] }) => req<AumentoDoLimite>("PUT", "/api/a-caminho", d),
 
   recorrentes: (pessoa: string) => req<Recorrente[]>("GET", `/api/recorrentes${qs({ pessoa })}`),
   decidirRecorrente: (d: { chave: string; valor: number; status: Recorrente["status"] }) => req<Ok>("PUT", "/api/recorrentes", d),

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, dataCurta, dinheiro, nomeDoMes, type ACaminhoDoMes, type AumentoDoLimite } from "../lib/api";
+import { api, dataCurta, dinheiro, lerDinheiro, nomeDoMes, type ACaminhoDoMes, type AumentoDoLimite, type Parcelada } from "../lib/api";
 
 /** O que o limite do cartão já conta e os lançamentos ainda não. O total já está no gasto do mês; o aumento grande espera a resposta. */
 export default function ComprasACaminho({ d, mes }: { d: ACaminhoDoMes; mes: string }) {
@@ -22,7 +22,7 @@ export default function ComprasACaminho({ d, mes }: { d: ACaminhoDoMes; mes: str
             </p>
             {esperam.length > 0 && <ul>{esperam.map((a) => <Aumento key={a.data} a={a} conta_id={c.conta_id} />)}</ul>}
             {outros.length > 0 && (
-              <details open={outros.some((a) => a.parcelas !== null)}>
+              <details open={outros.some((a) => a.resposta !== null)}>
                 <summary className="mudo pequeno">Ver por dia ({outros.length})</summary>
                 <ul>{outros.map((a) => <Aumento key={a.data} a={a} conta_id={c.conta_id} />)}</ul>
               </details>
@@ -34,39 +34,60 @@ export default function ComprasACaminho({ d, mes }: { d: ACaminhoDoMes; mes: str
   );
 }
 
+const VAZIA = { valor: "", parcelas: "" };
+const emTexto = (centavos: number) => (centavos / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 });
+
 function Aumento({ a, conta_id }: { a: AumentoDoLimite; conta_id: string }) {
   const qc = useQueryClient();
-  const [n, setN] = useState(a.parcelas !== null && a.parcelas > 1 ? String(a.parcelas) : "");
-  const [parcelada, setParcelada] = useState(a.parcelas !== null && a.parcelas > 1);
+  const listadas = a.resposta?.parceladas ?? [];
+  const [aberto, setAberto] = useState(listadas.length > 0);
+  const [linhas, setLinhas] = useState(listadas.length ? listadas.map((p) => ({ valor: emTexto(p.valor), parcelas: String(p.parcelas) })) : [VAZIA]);
   const responder = useMutation({
-    mutationFn: (parcelas: number | null) => api.responderACaminho({ conta_id, data: a.data, parcelas }),
+    mutationFn: (d: { compra: boolean | null; parceladas?: Parcelada[] }) => api.responderACaminho({ conta_id, data: a.data, ...d }),
     onSuccess: () => qc.invalidateQueries(),
   });
-  const vezes = Number(n), valido = Number.isInteger(vezes) && vezes >= 2 && vezes <= 48;
-  const escolher = (parcelas: number) => {
-    setParcelada(false);
-    responder.mutate(a.parcelas === parcelas ? null : parcelas); // clicar na resposta atual desfaz
+  const aVista = !!a.resposta?.compra && !listadas.length, naoE = a.resposta?.compra === false;
+  const escolher = (compra: boolean, atual: boolean) => {
+    setAberto(false);
+    setLinhas([VAZIA]);
+    responder.mutate({ compra: atual ? null : compra }); // clicar na resposta atual desfaz
   };
+  const parceladas = linhas.map((l) => ({ valor: lerDinheiro(l.valor) ?? 0, parcelas: Number(l.parcelas) }));
+  const completas = parceladas.every((p) => p.valor > 0 && Number.isInteger(p.parcelas) && p.parcelas >= 2 && p.parcelas <= 48);
+  const resto = a.aumento - parceladas.reduce((s, p) => s + p.valor * p.parcelas, 0), cabe = resto >= -100; // o banco arredonda o limite para o real
+  const mudar = (i: number, campo: Partial<typeof VAZIA>) => setLinhas(linhas.map((l, j) => (j === i ? { ...l, ...campo } : l)));
   return (
     <li>
       <div className="linha">
         <span>
           {dataCurta(a.dia)} <b className="num">{dinheiro(a.valor)}</b>
-          {a.espera && <small className="alerta"> ⚠ Fora do gasto até você responder: como foi essa compra?</small>}
-          {a.parcelas !== null && a.parcelas > 1 && <small className="mudo"> conta {dinheiro(a.soma)} neste mês (1 de {a.parcelas})</small>}
-          {a.parcelas === 0 && <small className="mudo"> não conta</small>}
+          {a.espera && <small className="alerta"> ⚠ Fora do gasto até você responder: o que foi isto?</small>}
+          {listadas.length > 0 && <small className="mudo"> conta {dinheiro(a.soma)} neste mês</small>}
+          {naoE && <small className="mudo"> não conta</small>}
         </span>
         <span className="segmentado pequeno" role="group" aria-label={`Compra de ${dataCurta(a.dia)}, ${dinheiro(a.valor)}`}>
-          <button className={a.parcelas === 1 ? "ativo" : ""} aria-pressed={a.parcelas === 1} disabled={responder.isPending} onClick={() => escolher(1)}>À vista</button>
-          <button className={parcelada ? "ativo" : ""} aria-pressed={parcelada} disabled={responder.isPending} onClick={() => setParcelada(!parcelada)}>Parcelada</button>
-          <button className={a.parcelas === 0 ? "ativo" : ""} aria-pressed={a.parcelas === 0} disabled={responder.isPending} onClick={() => escolher(0)}>Não é compra</button>
+          <button className={aVista ? "ativo" : ""} aria-pressed={aVista} disabled={responder.isPending} onClick={() => escolher(true, aVista)}>À vista</button>
+          <button className={aberto ? "ativo" : ""} aria-expanded={aberto} disabled={responder.isPending} onClick={() => setAberto(!aberto)}>Tem parcelada</button>
+          <button className={naoE ? "ativo" : ""} aria-pressed={naoE} disabled={responder.isPending} onClick={() => escolher(false, naoE)}>Não é compra</button>
         </span>
       </div>
-      {parcelada && (
-        <form onSubmit={(e) => { e.preventDefault(); if (valido) responder.mutate(vezes); }}>
-          <label>Em quantas vezes? <input name="vezes" type="number" inputMode="numeric" min={2} max={48} required value={n} onChange={(e) => setN(e.target.value)} /></label>
-          <button className="botao secundario" disabled={!valido || responder.isPending}>Salvar</button>
-          {valido && <small className="mudo">conta {dinheiro(Math.round(a.valor / vezes))} neste mês</small>}
+      {aberto && (
+        <form onSubmit={(e) => { e.preventDefault(); if (completas && cabe) responder.mutate({ compra: true, parceladas }); }}>
+          {linhas.map((l, i) => (
+            <div className="parcelada" key={i}>
+              <input name="parcelas" type="number" inputMode="numeric" min={2} max={48} required aria-label="Número de parcelas" placeholder="nº" value={l.parcelas} onChange={(e) => mudar(i, { parcelas: e.target.value })} />
+              <span>x de R$</span>
+              <input name="valor" className="valor" inputMode="decimal" required aria-label="Valor de cada parcela" placeholder="0,00" value={l.valor} onChange={(e) => mudar(i, { valor: e.target.value })} />
+              {linhas.length > 1 && <button type="button" className="icone-botao" aria-label="Tirar esta parcelada" onClick={() => setLinhas(linhas.filter((_, j) => j !== i))}>✕</button>}
+            </div>
+          ))}
+          <div className="parcelada">
+            {linhas.length < 20 && <button type="button" className="botao secundario" onClick={() => setLinhas([...linhas, VAZIA])}>Outra parcelada</button>}
+            <button className="botao secundario" disabled={!completas || !cabe || responder.isPending}>Salvar</button>
+          </div>
+          {completas && (cabe
+            ? <small className="mudo">{resto > 100 ? `Os outros ${dinheiro(resto)} contam à vista.` : "Não sobra nada à vista."}</small>
+            : <small className="alerta">Passa do aumento de {dinheiro(a.aumento)}.</small>)}
         </form>
       )}
       {responder.error && <div className="aviso erro" role="alert">{responder.error.message}</div>}

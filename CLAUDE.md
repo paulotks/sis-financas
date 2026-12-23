@@ -81,7 +81,7 @@ web/src/
 - Sem conectar banco, apagar, trocar PF/PJ, bens, responder se a conta usa cofrinho, encerrar meta, ligá-la a uma posição ou marcar lançamento como ignorado: muda os totais e fica só na tela (o teste confere a lista de ferramentas). PF é o padrão.
 - **Exceção: conta e lançamento manual** (item 84, `docs/specs/lote-8.md`): o MCP faz tudo o que a tela faz, inclusive criar e apagar a conta manual (com PF/PJ) e o lançamento manual. **Apagar é em duas etapas:** a primeira chamada devolve o que vai sumir (conta: quantos lançamentos e o total; lançamento: descrição e valor), a segunda só apaga repetindo esses números. Não conte com o agente perguntar antes. Vale só para o que é manual: conta e lançamento do banco continuam sem apagar pelo MCP.
 - Recorrente: o MCP só **propõe** (`propor_recorrente`, coluna `proposta`); nada muda até o Paulo aceitar na tela. Nunca ligue o MCP ao `PUT /api/recorrentes`.
-- Compra a caminho: o MCP só responde à vista ou parcelada (`responder_compra_a_caminho`); "não é compra" e desfazer ficam na tela.
+- Compra a caminho: o MCP só diz quais são as parceladas, com o resto à vista (`responder_compra_a_caminho`); "não é compra" e desfazer ficam na tela, e a API recusa o MCP por cima de "não é compra" (`pelo_mcp`).
 - Conta à mão (Contas do mês): o MCP cria e edita (`definir_compromisso`) e marca ou desfaz o pago (`marcar_compromisso_pago`); **não apaga** (o teste confere).
 - `criar_regra` exige o `total_previsto` da prévia (quantos mudam de categoria: depende da categoria, e sai do mesmo `calcular` da gravação) e não troca regra existente sem `substituir`. Não afrouxe: uma regra recategoriza o histórico inteiro, e o Cowork gravou sem pedir confirmação (não conte com ela como trava).
 - **O MCP acompanha o sistema sempre**: tela ou dado novo entra no MCP no mesmo lote (menos o que está proibido acima). Mudou uma convenção de dados? Atualize também `CONVENCOES` em `mcp.ts` (é o que o Claude do conector sabe).
@@ -112,7 +112,8 @@ web/src/
 - **Compras a caminho** (`a-caminho.ts`, spec em `docs/specs/compras-a-caminho.md`): só no banco com a peça `comprasACaminho`. Parte do **aumento** entre fotos de
   `saldos_diarios`, nunca do nível do limite (traz resíduo antigo). Soma no gasto do mês da véspera em todo total (`totaisDoMes` e `totaisPorMes`), sem ser
   lançamento nem ter categoria; na projeção entra uma vez, fora do ritmo. O mesmo dinheiro sai de `nao_apareceu`. Acima de R$ 500 só soma com resposta
-  (`respostas_aumento`; "não é compra" e desfazer, só na tela). `aumentos` nulo = não dá para saber, nunca zero.
+  (`respostas_aumento`: a lista das parceladas, o resto à vista; "não é compra" e desfazer, só na tela). Crédito só explica **queda** do limite: pagamento nunca vira compra.
+  `aumentos` nulo = não dá para saber, nunca zero.
 - **Contas do mês** (`compromissos.ts`, spec em `docs/specs/lote-7.md`): só PF, sem conta oculta, lente de caixa (pelo vencimento, no
   mês em que o dinheiro sai), **nunca soma** em Resumo, Orçamento, alarme, Análises, metas ou patrimônio, e não muda categoria nem lançamento
   (exceção: o valor da fatura do cartão manual, digitado aqui, refaz o resto, que soma). Linha =
@@ -131,7 +132,7 @@ web/src/
   renda que entrou, do atual em diante pelo esperado; a fatura que foi para a seguinte conta só o que foi pago dela (o resto está na seguinte).
   Antes do início da análise, o mês que passou fica sem livre (renda incompleta). Ano até 2100.
 - **Tipo de loja** (item 82): `lancamentos.mcc` vem de `creditCardMetadata.payeeMCC` (só cartão); o nome sai de `mcc.ts` na API (`tipo_de_loja`).
-  Final do cartão e hora da compra (`cartao_final`, `compra_em` em Brasília, "AAAA-MM-DD HH:MM" ou só a data) são lidos do `bruto` no `SELECT_LANC`, sem coluna.
+  Final do cartão e hora da compra (`cartao_final`, `compra_em` em Brasília, "AAAA-MM-DD HH:MM" ou só a data; UTC, menos no banco com `horaLocal`) são lidos do `bruto` no `SELECT_LANC`, sem coluna.
   Nada disso entra em categoria nem em total.
 - Contas têm `pessoa` PF/PJ. Conta PJ não entra no orçamento da casa. O resumo filtra por pessoa.
 - **Conta manual** (item 84, `docs/specs/lote-8.md`): `contas.item_id` **nulo** (cartão = `CREDIT`; carteira = `BANK` com `subtipo = 'CARTEIRA'`).
