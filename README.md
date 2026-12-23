@@ -137,7 +137,7 @@ O app tem um MCP que deixa o Claude ler e organizar as finanças pela mesma API 
 Depois de mudar o MCP: `npm run build` e `npm run app:reiniciar`.
 
 - **Lê:** estado, resumo, ritmo do mês, análises, orçamento com a renda esperada, lançamentos, compras de um estorno, pendentes agrupados, categorias, regras, prévia de regra, recorrentes, metas, patrimônio e contas.
-- **Grava:** regra (só com a prévia conferida), lançamento, categoria, orçamento, meta, mês inicial da análise e sincronização. Em recorrentes ele só propõe: você aceita ou recusa na tela. **O Cowork pode gravar sem pedir confirmação** (aconteceu em 24/11/2026): use o modo Manual no seletor da conversa ou marque essas ferramentas como "Sempre perguntar", se elas aparecerem em Customize > Connectors. O pedido de "ok" nas convenções é só uma instrução ao modelo, não uma trava.
+- **Grava:** regra (só com a prévia conferida), lançamento, categoria, orçamento, meta, mês inicial da análise, resposta sobre compra a caminho (à vista ou parcelada) e sincronização. Em recorrentes ele só propõe: você aceita ou recusa na tela. **O Cowork pode gravar sem pedir confirmação** (aconteceu em 24/11/2026): use o modo Manual no seletor da conversa ou marque essas ferramentas como "Sempre perguntar", se elas aparecerem em Customize > Connectors. O pedido de "ok" nas convenções é só uma instrução ao modelo, não uma trava.
 - **Não faz:** conectar banco, apagar, trocar PF/PJ, mexer em bens, dizer se a conta usa cofrinho, encerrar meta ou ligá-la a uma conta.
 - O que ele lê passa pela conversa do Claude, na conta em que você está logado.
 
@@ -165,14 +165,14 @@ Depois de mudar o MCP: `npm run build` e `npm run app:reiniciar`.
 | Contas do mês | Só PF. O que sai da conta no mês, pelo vencimento: cada recorrente que cobra na conta, a fatura de cada cartão (que já tem as compras dele) e as contas que você cadastra à mão, com o que já foi pago (pelos lançamentos do banco) e o que sobra da renda esperada depois das contas e das metas. A conta à mão é para o que o app não acha sozinho (nome que muda com a forma de pagamento, parcela de empréstimo, o que se paga fora das contas conectadas): um texto acha o pagamento, ou você marca como paga. Não soma em nenhum outro número. |
 | Recorrentes | Cobranças mensais de valor parecido, detectadas nos lançamentos, uma linha para cada. Você confirma, ignora ou marca que cancelou (e é avisado se cobrarem de novo). |
 | Dado que falta | O app avisa, sem somar em nada: gasto que o limite do cartão já conta e ainda não apareceu, fatura que não bate com os lançamentos ou que não veio, e parcelas que o cartão ainda não mandou (previstas). |
-| Compras a caminho | No PicPay, as compras chegam dias depois, mas o limite do cartão já as conta. O app estima pelo aumento do limite, soma no gasto do mês (linha própria no Resumo, sem categoria) e tira quando a compra chega. Aumento acima de R$ 500 só soma depois que você diz se foi à vista ou parcelada. |
+| Compras a caminho | Há cartão cujas compras chegam dias depois, mas o limite já as conta. O app estima pelo aumento do limite, soma no gasto do mês (linha própria no Resumo, sem categoria) e tira quando a compra chega. Aumento acima de R$ 500 só soma depois que você diz se foi à vista ou parcelada. |
 | Patrimônio | Contas + investimentos + cofrinhos + bens manuais − cartões (limite usado) e dívidas. Cada sincronização guarda uma foto para a evolução. |
 | Cofrinhos e caixinhas | Quando o banco informa dinheiro guardado, o cartão da conta (em **Contas**) pergunta se você usa cofrinho ou caixinha ali. Só o “Sim” soma no patrimônio. Se o valor já estava numa linha manual, zere a linha no mesmo dia. |
 
 ### Rotas principais
 
 `POST /api/pluggy/connect-token` · `GET|POST /api/conexoes` · `POST /api/sync` · `GET /api/contas` · `PATCH /api/contas/:id` ·
-`GET /api/lancamentos?mes=&conta=&categoria=&busca=&pendentes=1&pessoa=` · `PATCH /api/lancamentos/:id` · `GET /api/resumo?mes=&pessoa=` · `GET /api/ritmo?mes=` · `GET /api/compromissos?mes=` · `GET /api/analises?mes=` · `PUT /api/analises/inicio` ·
+`GET /api/lancamentos?mes=&conta=&categoria=&busca=&pendentes=1&pessoa=` · `PATCH /api/lancamentos/:id` · `GET /api/resumo?mes=&pessoa=` · `GET /api/ritmo?mes=` · `PUT /api/a-caminho` · `GET /api/compromissos?mes=` · `GET /api/analises?mes=` · `PUT /api/analises/inicio` ·
 `GET|POST /api/categorias` · `GET|POST|DELETE /api/regras` · `GET /api/regras/previa` · `GET|PUT /api/orcamento` ·
 `GET|PUT /api/recorrentes` · `POST /api/recorrentes/propostas` · `GET /api/patrimonio` · `POST|PATCH|DELETE /api/bens` ·
 `GET|POST /api/metas` · `PATCH|DELETE /api/metas/:id`

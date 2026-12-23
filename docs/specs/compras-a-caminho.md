@@ -44,5 +44,6 @@ Não entra em lançamentos, categorias, recorrentes, faturas nem patrimônio. Sa
 
 ## Conferido
 
-Na cópia da base (fora do Git), dia a dia, só com o que era conhecido em cada dia: fora de uma operação de adiar compra, a estimativa ficou dentro da
-faixa das compras que chegaram depois, inclusive no pagamento da fatura.
+Na cópia da base (fora do Git), dia a dia, só com o que era conhecido em cada dia: a estimativa ficou dentro da faixa das compras que chegaram
+depois, inclusive no pagamento da fatura, menos em dois trechos: uma operação de adiar compra e uma parcelada. O limite não mostrou o total dessa
+parcelada (nem a parcela inteira). Era a única do período: que o limite leva o total na hora da compra é premissa, ainda sem confirmação no histórico.
