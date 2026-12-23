@@ -2,12 +2,13 @@
  * Os totais do mês e o que sai deles: régua da renda, normal das categorias, recorrentes. Só lê a base; importar não migra nem abre porta
  * (as rotas ficam em server.ts).
  */
+import { comprasACaminhoDosCartoes } from "./a-caminho.js";
 import { db } from "./db.js";
 import { faltasDosCartoes, previstas } from "./faltas.js";
 import { metasDoMes } from "./metas.js";
 import { detectarRecorrentes, type Decisao, type Gasto } from "./recorrentes.js";
 import { diasDoMes, fechadosAntes, inicioDaAnalise, mediana, MESES_MEDIANA, somarMes, type TotalMes } from "./ritmo.js";
-import type { GastoCategoria, Grupo } from "./tipos.js";
+import type { ACaminhoDoMes, GastoCategoria, Grupo } from "./tipos.js";
 
 export const fimDoMes = (mes: string) => `${mes}-${diasDoMes(mes)}`;
 
@@ -37,13 +38,28 @@ export const gastosPorCategoria = (mes: string, pessoa: string) =>
      ${BASE_RESUMO} GROUP BY l.categoria_id HAVING COUNT(${GASTO}) > 0 ORDER BY total DESC`,
   ).all(...periodo(mes, pessoa)) as unknown as GastoCategoria[];
 
+const diaDeHoje = () => (db.prepare("SELECT date('now','localtime') AS hoje").get() as { hoje: string }).hoje;
+
+/** Dos cartões visíveis da pessoa. Entram no gasto do mês (aberto ou recém-fechado) em todo total, sem ser lançamento nem ter categoria. */
+const aCaminho = (pessoa: string) =>
+  comprasACaminhoDosCartoes(diaDeHoje()).filter((c) => c.pessoa === pessoa && !c.oculta).map(({ conta_id, nome, aumentos }) => ({ conta_id, nome, aumentos }));
+
+/** As do mês. O cartão de que não dá para saber só interessa no mês atual. */
+export function aCaminhoDoMes(mes: string, pessoa: string): ACaminhoDoMes {
+  const atual = mes === diaDeHoje().slice(0, 7);
+  const cartoes = aCaminho(pessoa).map((c) => ({ ...c, aumentos: c.aumentos?.filter((a) => a.dia.startsWith(mes)) ?? null }))
+    .filter((c) => (c.aumentos ? c.aumentos.length > 0 : atual));
+  return { total: somar(cartoes.flatMap((c) => c.aumentos ?? []).map((a) => a.soma)), cartoes };
+}
+
 export function totaisDoMes(mes: string, pessoa: string) {
   const tot = db.prepare(
     `SELECT COALESCE(SUM(${ENTRADA}),0) AS entradas,
             COALESCE(SUM(${GASTO}),0) AS saidas,
             SUM(l.categoria_id IS NULL) AS pendentes ${BASE_RESUMO}`,
   ).get(...periodo(mes, pessoa)) as { entradas: number; saidas: number; pendentes: number | null };
-  return { ...tot, pendentes: tot.pendentes ?? 0 };
+  const a_caminho = aCaminhoDoMes(mes, pessoa);
+  return { ...tot, saidas: tot.saidas + a_caminho.total, pendentes: tot.pendentes ?? 0, a_caminho };
 }
 
 /** Parcelas que o banco ainda não mandou, das compras PF que contam no resumo, por mês. É estimativa: não entra em nenhum total. */
@@ -70,12 +86,21 @@ const planejadoPorCategoria = (mes: string) =>
   ).all(mes) as { categoria_id: number; categoria: string; cor: string | null; grupo: Grupo; planejado: number | null }[];
 export const somar = (ns: (number | null)[]) => ns.reduce<number>((s, n) => s + (n ?? 0), 0);
 
-export const totaisPorMes = (ate: string) =>
-  db.prepare(
+export function totaisPorMes(ate: string) {
+  const totais = db.prepare(
     `SELECT substr(l.data,1,7) AS mes, COALESCE(SUM(${ENTRADA}),0) AS entradas,
             COALESCE(SUM(CASE WHEN cat.grupo = 'renda' THEN ${ENTRADA} END),0) AS renda, COALESCE(SUM(${GASTO}),0) AS gasto
      ${BASE_RESUMO} GROUP BY 1 ORDER BY 1`,
   ).all("0000-01-01", fimDoMes(ate), "PF") as unknown as TotalMes[];
+  for (const { dia, soma } of aCaminho("PF").flatMap((c) => c.aumentos ?? [])) {
+    const mes = dia.slice(0, 7);
+    if (!soma || mes > ate) continue;
+    const t = totais.find((x) => x.mes === mes);
+    if (t) t.gasto += soma;
+    else totais.push({ mes, entradas: 0, renda: 0, gasto: soma }); // virada do mês: ainda sem lançamento nenhum
+  }
+  return totais.sort((a, b) => (a.mes < b.mes ? -1 : 1));
+}
 
 /**
  * Totais PF até o mês atual e o primeiro mês da análise: o que o usuário escolheu ou, sem escolha, o primeiro com a renda completa.

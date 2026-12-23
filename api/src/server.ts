@@ -7,6 +7,8 @@ import { z, ZodError } from "zod";
 import { candidatosPara, compromissosDoAno, compromissosDoMes, lerCadastros, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
 import { copiaDoDia, db, migrar, simplificar, transacao } from "./db.js";
 import { env } from "./env.js";
+import { horaLocal } from "./adaptadores.js";
+import { comprasACaminhoDosCartoes, RUIDO, totalDasParceladas } from "./a-caminho.js";
 import { faltasDosCartoes } from "./faltas.js";
 import { GRUPOS } from "./grupos.js";
 import { tipoDeLoja } from "./mcc.js";
@@ -17,12 +19,12 @@ import { chaveDe, deveCobrar } from "./recorrentes.js";
 import { diasDoMes, faltaParaMetas, fechadosAntes, mediana, MESES_ACUMULADO, nivelDo, projetarMes, somarMes } from "./ritmo.js";
 import { salvarConexao, sincronizar, sincronizarAtualizados } from "./sync.js";
 import {
-  BASE_RESUMO, diasComDado, ENTRADA, ESTORNO, fimDoMes, GASTO, gastosPorCategoria, historicoPF, LANCAMENTOS, listarRecorrentes, naoApareceuPF,
+  aCaminhoDoMes, BASE_RESUMO, diasComDado, ENTRADA, ESTORNO, fimDoMes, GASTO, gastosPorCategoria, historicoPF, LANCAMENTOS, listarRecorrentes, naoApareceuPF,
   NO_RESUMO, normalPorCategoria, periodo, previstasPF, reguaDoMes, SOMA, somar, totaisDoMes, totaisPorMes, ultimoDiaComDado,
 } from "./totais.js";
 import { carregarRegras, limparCacheCategorias, NOMES_FIXOS, previaDaRegra, PRIORIDADE_PADRAO, reaplicarRegras, regraIgual } from "./categorizar.js";
 import type {
-  Analises, ApagarContaManual, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
+  Analises, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
   MetaLinha, Metas, Ok, Orcamento, Patrimonio, PreviaRegra, Recorrente, Regra, RegraCriada, RegraLinha, ResultadoSync, Resumo, Ritmo, Sincronizacao,
   TotaisLancamentos,
 } from "./tipos.js";
@@ -377,23 +379,24 @@ const SELECT_LANC = `
          l.notas, l.tags, l.ignorado, l.mcc, l.fatura_mes, l.paga_conta_id, ct.item_id IS NULL AS manual, l.id LIKE 'resto-%' AS resto,
          json_extract(l.bruto, '$.creditCardMetadata.cardNumber') AS cartao_final,
          COALESCE(json_extract(l.bruto, '$.creditCardMetadata.transactionDateTime'), json_extract(l.bruto, '$.creditCardMetadata.purchaseDate')) AS compra_utc,
+         (SELECT banco FROM conexoes WHERE item_id = ct.item_id) AS banco,
          COALESCE(ct.apelido, ct.nome) AS conta, ct.tipo AS conta_tipo, ct.pessoa,
          cat.nome AS categoria, cat.cor AS categoria_cor, cat.grupo AS categoria_grupo,
          ${SOMA} AS soma, ${ESTORNO} AS estorno
   ${LANCAMENTOS}`;
 
 /** Data e hora da compra em Brasília (UTC−3, sem horário de verão desde 2019). Meia-noite em UTC ou em Brasília é só a data: o banco não mandou a hora. */
-function compraEm(utc: unknown): string | null {
+function compraEm(utc: unknown, banco: string | null): string | null {
   if (typeof utc !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(utc)) return null;
   if (/T0[03]:00:00(\.0+)?Z$/.test(utc)) return utc.slice(0, 10);
   const ms = Date.parse(utc);
-  return Number.isNaN(ms) ? null : new Date(ms - 3 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+  return Number.isNaN(ms) ? null : new Date(ms - (horaLocal(banco) ? 0 : 3) * 3600_000).toISOString().slice(0, 16).replace("T", " ");
 }
 
-const formatarLanc = ({ compra_utc, ...r }: Record<string, unknown>): Lancamento => ({
+const formatarLanc = ({ compra_utc, banco, ...r }: Record<string, unknown>): Lancamento => ({
   ...r,
   tipo_de_loja: tipoDeLoja(r.mcc as number | null),
-  compra_em: compraEm(compra_utc),
+  compra_em: compraEm(compra_utc, banco as string | null),
   tags: JSON.parse(String(r.tags ?? "[]")),
   ignorado: !!r.ignorado,
   soma: !!r.soma,
@@ -630,7 +633,7 @@ app.get("/api/orcamento", async (req): Promise<Orcamento> => {
   const { mes } = z.object({ mes: z.string().regex(mesRe) }).parse(req.query);
   const gastos = gastosPorCategoria(mes, "PF");
   const { cats, anteriores, orcado, esperada, origem, metas } = reguaDoMes(mes, diaDeHoje().slice(0, 7));
-  const normalDe = normalPorCategoria(anteriores);
+  const normalDe = normalPorCategoria(anteriores), a_caminho = aCaminhoDoMes(mes, "PF").total;
   const linhas = cats
     .map((c) => ({
       ...c,
@@ -652,7 +655,7 @@ app.get("/api/orcamento", async (req): Promise<Orcamento> => {
     sugerido: mediana(anteriores.map((t) => antes.find((e) => e.categoria_id === c.categoria_id && e.mes === t.mes)?.total ?? 0)),
   }));
   return {
-    mes, planejado: orcado, gasto: somar(gastos.map((g) => g.total)), linhas, sem_categoria: gastos.find((g) => g.categoria_id === null)?.total ?? 0,
+    mes, planejado: orcado, gasto: somar(gastos.map((g) => g.total)) + a_caminho, a_caminho, linhas, sem_categoria: gastos.find((g) => g.categoria_id === null)?.total ?? 0,
     renda, renda_esperada: esperada, renda_origem: origem, metas, entradas_sem_categoria: doMes.find((e) => e.categoria_id === null)?.total ?? 0,
   };
 });
@@ -736,7 +739,43 @@ app.get("/api/compromissos/manuais/:id/candidatos", async (req): Promise<Candida
   return candidatosPara(k, mes, hoje);
 });
 
+// ---------------- compras a caminho: a resposta sobre um aumento do limite (a conta fica em a-caminho.ts) ----------------
+
+/**
+ * compra: true = é compra (com as `parceladas` que houver; o resto é à vista), false = não é, null = desfaz. `pelo_mcp`: só diz que é
+ * compra, e nunca por cima do "não é compra", que é decisão da tela.
+ */
+app.put("/api/a-caminho", async (req): Promise<AumentoDoLimite> => {
+  const d = z.object({
+    conta_id: z.string().max(100), data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), compra: z.boolean().nullable(),
+    parceladas: z.array(z.object({ valor: z.number().int().positive().max(1e11), parcelas: z.number().int().min(2).max(48) })).max(20).default([]),
+    pelo_mcp: z.boolean().default(false),
+  }).parse(req.body);
+  const ler = () => comprasACaminhoDosCartoes(diaDeHoje()).find((c) => c.conta_id === d.conta_id)?.aumentos?.find((a) => a.data === d.data);
+  const { aumento, resposta } = ouNaoEncontrado(ler(), "aumento do limite à espera da compra");
+  if (d.pelo_mcp && (!d.compra || resposta?.compra === false)) throw conflito('"não é compra" e desfazer são decisões do Paulo, na tela Resumo');
+  if (d.compra !== true && d.parceladas.length) throw erro400("parceladas só valem quando é compra");
+  if (totalDasParceladas(d.parceladas) > aumento + RUIDO) throw erro400("as parceladas (valor da parcela × parcelas) somam mais que o aumento do limite");
+  if (d.compra === null) db.prepare("DELETE FROM respostas_aumento WHERE conta_id = ? AND data = ?").run(d.conta_id, d.data);
+  else
+    db.prepare(
+      `INSERT INTO respostas_aumento (conta_id, data, aumento_centavos, parceladas) VALUES (?,?,?,?)
+       ON CONFLICT (conta_id, data) DO UPDATE SET aumento_centavos = excluded.aumento_centavos, parceladas = excluded.parceladas`,
+    ).run(d.conta_id, d.data, aumento, d.compra ? JSON.stringify(d.parceladas) : null);
+  return ouNaoEncontrado(ler(), "aumento do limite à espera da compra");
+});
+
 // ---------------- ritmo: a renda aguenta o mês? (só PF) ----------------
+
+/** A recorrente do cartão que já está numa compra a caminho (mesmo cartão, mesmo valor, até 3 dias do previsto) não conta de novo. */
+function semAsQueEstaoACaminho(lista: Recorrente[]) {
+  const livres = comprasACaminhoDosCartoes(diaDeHoje()).flatMap((c) => (c.aumentos ?? []).filter((a) => a.soma > 0).map((a) => ({ conta_id: c.conta_id, dia: a.dia, valor: a.valor })));
+  return lista.filter((r) => {
+    const a = livres.find((x) => x.conta_id === r.conta_id && Math.abs(x.valor - r.valor) <= RUIDO && Math.abs(Date.parse(x.dia) - Date.parse(r.a_lancar)) <= 3 * 86_400_000);
+    if (a) livres.splice(livres.indexOf(a), 1);
+    return !a;
+  });
+}
 
 app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const hoje = diaDeHoje(), mesAtual = hoje.slice(0, 7);
@@ -744,12 +783,12 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const situacao = mes === mesAtual ? "aberto" : mes < mesAtual ? "fechado" : "futuro";
   const historico = historicoPF(mesAtual);
   const { totais, inicio, anteriores, cats, orcado, esperada, origem, metas, teto } = reguaDoMes(mes, mesAtual, historico);
-  const { entradas, saidas } = totaisDoMes(mes, "PF");
+  const { entradas, saidas, a_caminho } = totaisDoMes(mes, "PF");
   const analisado = inicio !== null && mes >= inicio;
 
   const lista = situacao === "aberto" ? listarRecorrentes("PF", hoje) : [];
   // a atrasada do mês passado ainda vem: também desconta
-  const recorrentes = somar(lista.filter((r) => deveCobrar(r) && r.a_lancar.slice(0, 7) <= mes).map((r) => r.valor));
+  const recorrentes = somar(semAsQueEstaoACaminho(lista.filter((r) => deveCobrar(r) && r.a_lancar.slice(0, 7) <= mes)).map((r) => r.valor));
   // conta fixa = cobrança de recorrente (a ignorada não é), parcela ou o resto da fatura manual; o resto é o dia a dia
   const cobrancasFixas = new Set(lista.filter((r) => r.status !== "ignorada").flatMap((r) => r.cobrancas.map((c) => c.id)));
   const gastoEntre = (de: string, ate: string, fixa?: boolean) =>
@@ -763,7 +802,9 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   });
   const fixas = situacao === "aberto" ? gastoEntre(`${mes}-01`, fimDoMes(mes), true) + recorrentes : 0;
   const diaADia = situacao === "aberto" ? parte(false) : null;
-  const projecao = diaADia && projetarMes({ dia, diasNoMes, fixas, tudo: parte(), diaADia });
+  // a compra a caminho entra uma vez, depois da conta: não é ritmo que se repita
+  const semACaminho = diaADia && projetarMes({ dia, diasNoMes, fixas, tudo: parte(), diaADia }), mais = a_caminho.total;
+  const projecao = semACaminho && { min: semACaminho.min + mais, max: semACaminho.max + mais, media: semACaminho.media + mais };
   const dias = diasNoMes - Number(hoje.slice(8)) + 1; // contando hoje
   const livre = (teto ?? 0) - saidas - recorrentes;
 
@@ -789,11 +830,12 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
     renda: { esperada, origem, recebida: entradas, extra: esperada === null ? 0 : Math.max(0, entradas - esperada) },
     orcado, gasto: saidas, sobra: entradas - saidas, metas, teto, projecao,
     nao_apareceu: situacao === "aberto" ? naoApareceuPF(hoje) : [],
+    a_caminho,
     parcelas_previstas: situacao === "futuro" ? (previstasPF(hoje).get(mes) ?? 0) : 0, // fora do gasto
     nivel: contra && nivelDo(contra.gasto, orcado, contra.renda, metas),
     falta_metas: contra ? faltaParaMetas(contra.gasto, contra.renda, metas) : 0,
     dia_a_dia: diaADia && {
-      fixas, gasto: diaADia.jaLancado, cabe: teto === null ? null : teto - fixas,
+      fixas, gasto: diaADia.jaLancado + mais, cabe: teto === null ? null : teto - fixas,
       projecao: projecao && { min: projecao.min - fixas, max: projecao.max - fixas, media: projecao.media - fixas },
     },
     por_dia: situacao === "aberto" && teto !== null ? { valor: Math.trunc(livre / dias), no_ritmo: projecao && Math.round((projecao.media - saidas) / dias), livre, dias, recorrentes } : null,
@@ -827,9 +869,10 @@ app.get("/api/analises", async (req): Promise<Analises> => {
   const regua = reguaDoMes(mes, mesAtual, historico), dados_ate = ultimoDiaComDado(hoje);
   const porDia = (m: string) => {
     const dias = db.prepare(`SELECT l.data AS data, SUM(${GASTO}) AS total ${BASE_RESUMO} GROUP BY 1`).all(...periodo(m, "PF")) as { data: string; total: number | null }[];
+    const caminho = aCaminhoDoMes(m, "PF").cartoes.flatMap((c) => c.aumentos ?? []);
     let soma = 0;
     return Array.from({ length: m === mesAtual ? diasComDado(m, dados_ate) : diasDoMes(m) }, (_, i) =>
-      (soma += dias.find((d) => Number(d.data.slice(8)) === i + 1)?.total ?? 0));
+      (soma += (dias.find((d) => Number(d.data.slice(8)) === i + 1)?.total ?? 0) + somar(caminho.filter((a) => Number(a.dia.slice(8)) === i + 1).map((a) => a.soma))));
   };
   const mes_anterior = somarMes(mes, -1);
 

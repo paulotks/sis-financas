@@ -5,6 +5,7 @@
 Itens 71, 67, 70 e 69 ([entregues](../entregues.md)), nesta ordem. Origem: V1, V2 e V5 da [validação](../validacao-dados.md).
 
 **Por quê:** os cálculos estão certos, mas o dado dos cartões chega faltando ou atrasado e ninguém é avisado.
+**Exceção (item 90):** no banco com a peça `comprasACaminho`, as compras novas saem do 69 e somam no gasto ([compras-a-caminho](compras-a-caminho.md)).
 **Regra de todos:** é aviso. **Nada aqui soma** em gasto, projeção, nível, orçamento ou patrimônio, e nenhuma categoria muda. O que falta não é inventado.
 Código em `api/src/faltas.ts`. Sem migração: fechamento da fatura e data da compra saem de `bruto`.
 

@@ -9,7 +9,7 @@ import { z } from "zod";
 import { GRUPOS } from "./grupos.js";
 import { chaveDe } from "./recorrentes.js"; // função pura, sem base
 import type {
-  Analises, ApagarContaManual, CandidatosDoCartao, FaturaManual, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, ContaLinha, Contas, Lancamento, LancamentoEditado, ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio,
+  ACaminhoDoMes, Analises, ApagarContaManual, AumentoDoLimite, CandidatosDoCartao, FaturaManual, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, ContaLinha, Contas, Lancamento, LancamentoEditado, ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio,
   PreviaRegra, Recorrente, Regra, RegraCriada, Resumo, Ritmo, Sincronizacao, TotaisLancamentos,
 } from "./tipos.js"; // o formato das respostas da API; só tipo, some na compilação
 
@@ -68,6 +68,13 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
   real: diga isso antes de concluir algo deles. ainda_nao_apareceu_ate (em contas e em ritmo_do_mes) é o que o limite do cartão já conta e os
   lançamentos ainda não: o gasto do mês aberto pode ser até isso maior (é teto: compra parcelada pesa inteira no limite); null = o banco não
   mandou o saldo, não dá para saber. É tudo aviso: não some em nada nem peça para lançar.
+- Compras a caminho (compras_a_caminho, em resumo e ritmo_do_mes): há cartão cujas compras chegam dias depois, mas o limite já as conta. É
+  estimativa pelo aumento do limite, contada no dia anterior a ele, e o total JÁ ESTÁ no gasto e nas saídas: não some de novo (nem com
+  ainda_nao_apareceu_ate, que não as inclui). Não é lançamento, não tem categoria nem loja: não procure nem lance; some sozinha quando a
+  compra chega. Aumento acima de R$ 500 com espera_resposta: true está FORA do gasto até o Paulo dizer o que foi: pode ser uma
+  compra ou várias juntas. Pergunte quais são parceladas (valor da parcela e quantas) e, com o ok, use responder_compra_a_caminho; o resto conta
+  à vista, e de cada parcelada só uma parcela pesa no mês. "Não é compra" e desfazer, só ele, no Resumo.
+  total null = saldo velho ou sincronização com erro: não dá para saber, e o gasto pode estar menor que o real.
 - Recorrentes: uma linha por cobrança (o mesmo lugar pode ter várias). Sugestão e confirmada contam no alarme; ignorada ("não é recorrente"),
   cancelada ("cancelei") e parada, não. atrasada = a próxima cobrança já devia estar nos dados do banco e não veio (o banco já mandou dados
   de depois do dia dela). "antes" = o lojista trocou de nome. Você só propõe (propor_recorrente): nada muda até o Paulo aceitar
@@ -118,6 +125,14 @@ const falha = (mensagem: string): CallToolResult => ({ isError: true, content: [
 const reais = (centavos: number | null | undefined) => (centavos == null ? null : centavos / 100);
 /** A conta à mão como está cadastrada; o id é o dela (para editar e marcar), não o de conta bancária. */
 const enxugarCompromisso = (k: CompromissoCadastrado) => ({ id: k.id, esperado: reais(k.valor), todo_dia: k.dia, texto: k.texto, de: k.inicio, ate: k.fim });
+
+const enxugarACaminho = (d: ACaminhoDoMes) => d.cartoes.map((c) => ({
+  conta_id: c.conta_id, cartao: c.nome, total: c.aumentos && reais(c.aumentos.reduce((s, a) => s + a.soma, 0)),
+  aumentos: c.aumentos?.map((a) => ({
+    data: a.data, conta_no_dia: a.dia, valor: reais(a.valor), no_gasto: reais(a.soma), ...(a.espera && { espera_resposta: true }),
+    ...(a.resposta && { resposta: !a.resposta.compra ? "não é compra" : { parceladas: a.resposta.parceladas.map((p) => ({ valor_da_parcela: reais(p.valor), parcelas: p.parcelas })), resto: "à vista" } }),
+  })) ?? null,
+}));
 
 const pessoa = z.enum(["PF", "PJ"]).default("PF").describe("PJ (empresa) só se o Paulo pedir");
 const mes = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).describe("AAAA-MM");
@@ -246,6 +261,7 @@ export function criarServidor(base: string) {
           entradas: reais(r.entradas),
           saidas: reais(r.saidas),
           sobra: reais(r.entradas - r.saidas),
+          ...(r.a_caminho.cartoes.length > 0 && { compras_a_caminho: enxugarACaminho(r.a_caminho) }),
           lancamentos_sem_categoria: r.pendentes,
           por_categoria: r.porCategoria.map((c) => ({ categoria_id: c.categoria_id, categoria: c.categoria, grupo: c.grupo, total: reais(c.total), qtd: c.qtd })),
         }));
@@ -268,7 +284,7 @@ export function criarServidor(base: string) {
           entrou: reais(r.renda.recebida), renda_extra: reais(r.renda.extra),
           orcado: reais(r.orcado), sobra_planejada: r.renda.esperada === null ? null : reais(r.renda.esperada - r.orcado),
           metas_por_mes: reais(r.metas), falta_para_as_metas: reais(r.falta_metas),
-          gasto: reais(r.gasto), ...(r.situacao === "futuro" && { parcelas_previstas_fora_do_gasto: reais(r.parcelas_previstas) }), sobra: reais(r.sobra), sobra_sem_a_renda_extra: reais(r.sobra - r.renda.extra), teto: reais(r.teto),
+          gasto: reais(r.gasto), ...(r.a_caminho.cartoes.length > 0 && { compras_a_caminho: enxugarACaminho(r.a_caminho) }), ...(r.situacao === "futuro" && { parcelas_previstas_fora_do_gasto: reais(r.parcelas_previstas) }), sobra: reais(r.sobra), sobra_sem_a_renda_extra: reais(r.sobra - r.renda.extra), teto: reais(r.teto),
           projecao_do_gasto: r.projecao && { de: reais(r.projecao.min), ate: reais(r.projecao.max), media: reais(r.projecao.media) },
           dia_a_dia: r.dia_a_dia && {
             contas_fixas_do_mes: reais(r.dia_a_dia.fixas), cabe: reais(r.dia_a_dia.cabe), gasto: reais(r.dia_a_dia.gasto),
@@ -400,7 +416,7 @@ export function criarServidor(base: string) {
           renda_esperada: reais(o.renda_esperada), renda_esperada_vem_de: o.renda_esperada === null ? null : o.renda_origem,
           planejado_total: reais(o.planejado), sobra_planejada: o.renda_esperada === null ? null : reais(o.renda_esperada - o.planejado), metas_por_mes: reais(o.metas),
           gasto_total: reais(o.gasto),
-          gasto_sem_categoria: reais(o.sem_categoria),
+          gasto_sem_categoria: reais(o.sem_categoria), ...(o.a_caminho > 0 && { compras_a_caminho_no_gasto: reais(o.a_caminho) }),
           renda: o.renda.map((l) => ({ categoria_id: l.categoria_id, categoria: l.categoria, esperada: reais(l.planejado), sugerida: reais(l.sugerido), entrou: reais(l.recebido) })),
           entrou_sem_categoria: reais(o.entradas_sem_categoria),
           linhas: o.linhas.map((l) => ({ categoria_id: l.categoria_id, categoria: l.categoria, grupo: l.grupo, planejado: reais(l.planejado), sugerido: reais(l.sugerido), gasto: reais(l.realizado) })),
@@ -926,6 +942,28 @@ export function criarServidor(base: string) {
       }),
   );
 
+
+  servidor.registerTool(
+    "responder_compra_a_caminho",
+    {
+      description: "Diz de que compras é feito um aumento do limite (compras_a_caminho, em ritmo_do_mes ou resumo). Liste as parceladas, cada uma com o valor da parcela e o número de parcelas; o que sobrar do aumento conta à vista (sem parceladas = tudo à vista). No mês entram o à vista e uma parcela de cada. Responder de novo troca a lista inteira. Só com o ok do Paulo; \"não é compra\" e desfazer, só ele, na tela Resumo.",
+      inputSchema: {
+        conta_id: z.string().uuid().describe("conta_id vindo de compras_a_caminho"),
+        data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("data do aumento, vinda de compras_a_caminho"),
+        parceladas: z.array(z.object({
+          valor_da_parcela: z.number().positive().max(1e9).describe("em reais"),
+          parcelas: z.number().int().min(2).max(48),
+        })).max(20).describe("[] = tudo à vista"),
+      },
+      annotations: TROCA,
+    },
+    (a) =>
+      tentar(async () => {
+        const parceladas = a.parceladas.map((p) => ({ valor: Math.round(p.valor_da_parcela * 100), parcelas: p.parcelas }));
+        const r = await chamar<AumentoDoLimite>("PUT", "/api/a-caminho", { conta_id: a.conta_id, data: a.data, compra: true, parceladas, pelo_mcp: true });
+        return { respondido: true, aumento: reais(r.valor), no_gasto: reais(r.soma) };
+      }),
+  );
 
   servidor.registerTool(
     "propor_recorrente",

@@ -332,6 +332,16 @@ export const MIGRACOES: string[] = [
   );
   INSERT OR IGNORE INTO categorias (nome, grupo, cor) VALUES ('Cartões não conectados','financeiro','#a29bfe');
   `,
+  // compras a caminho: o que o Paulo respondeu sobre um aumento do limite (a-caminho.ts). O aumento em si é refeito a cada leitura
+  `
+  CREATE TABLE respostas_aumento (
+    conta_id       TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
+    data           TEXT NOT NULL,                  -- dia da leitura que trouxe o aumento
+    aumento_centavos INTEGER NOT NULL,             -- o aumento respondido: se ele mudar, a lista não vale mais (o "não é compra" vale)
+    parceladas     TEXT CHECK (json_valid(parceladas)), -- [{valor, parcelas}], centavos por parcela; o resto é à vista ([] = tudo). NULL = não é compra
+    PRIMARY KEY (conta_id, data)
+  );
+  `,
 ];
 
 const COPIAS = 14; // de cada tipo

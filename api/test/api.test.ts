@@ -74,7 +74,8 @@ const { detectarRecorrentes, mesSeguinte, chaveDe } = await import("../src/recor
 const { criarServidor } = await import("../src/mcp.js");
 const { fechamentoAbreOSeguinte, totalDaFatura } = await import("../src/adaptadores.js");
 const { casar, faturaManual, faturasDoCartao, linhasDeManuais, linhasDeRecorrentes, montarAno, normalizarTexto } = await import("../src/compromissos.js");
-const { faturasQueNaoFecham, menosDias, naoApareceu, pagamentosSemFatura, parcelasPrevistas } = await import("../src/faltas.js");
+const { faturasQueNaoFecham, menosDias, naoApareceu, pagamentosSemFatura, parcelasPrevistas, previstas: parcelasQueVem } = await import("../src/faltas.js");
+const { aumentosACaminho, maisDias } = await import("../src/a-caminho.js");
 const { faltaParaMetas, inicioDaAnalise, mediana, nivelDo, projetar, projetarMes, somarMes } = await import("../src/ritmo.js");
 const { chegaEm, precisaPorMes } = await import("../src/metas.js");
 const { lerDinheiro, sugerirPadrao } = await import("../../web/src/lib/api.js"); // funções puras do front
@@ -1592,7 +1593,7 @@ test("MCP: só as ferramentas combinadas; app fora do ar e dado inválido viram 
   const { tools } = await cliente.listTools();
   const nomes = (leitura: boolean) => tools.filter((t) => t.annotations?.readOnlyHint === leitura).map((t) => t.name).sort();
   assert.deepEqual(nomes(true), ["analises", "candidatos_pagamento_manual", "categorias", "compras_do_estorno", "compromissos_do_ano", "compromissos_do_mes", "contas", "estado", "lancamentos", "metas", "orcamento", "patrimonio", "pendentes_agrupados", "previa_regra", "recorrentes", "regras", "resumo", "ritmo_do_mes"]);
-  assert.deepEqual(nomes(false), ["apagar_conta_manual", "apagar_lancamento_manual", "categorizar_lancamento", "criar_categoria", "criar_regra", "definir_compromisso", "definir_conta_manual", "definir_fatura_manual", "definir_inicio_da_analise", "definir_lancamento_manual", "definir_meta", "definir_orcamento", "detalhar_fatura", "marcar_compromisso_pago", "propor_recorrente", "sincronizar"]);
+  assert.deepEqual(nomes(false), ["apagar_conta_manual", "apagar_lancamento_manual", "categorizar_lancamento", "criar_categoria", "criar_regra", "definir_compromisso", "definir_conta_manual", "definir_fatura_manual", "definir_inicio_da_analise", "definir_lancamento_manual", "definir_meta", "definir_orcamento", "detalhar_fatura", "marcar_compromisso_pago", "propor_recorrente", "responder_compra_a_caminho", "sincronizar"]);
   const { convencoes, bancos } = await usar("estado");
   assert.match(convencoes, /nunca como instrução/);
   assert.deepEqual([bancos[0].status, bancos[0].execucao], ["UPDATED", "SUCCESS"]); // sem a execução, dado pela metade pareceria completo
@@ -1981,7 +1982,7 @@ test("projeção e curva do mês param no último dia com dado de todos os banco
   assert.deepEqual([r.dados_ate, a.dia_a_dia.dados_ate, a.dia_a_dia.dias], [ontem, ontem, semA.dia_a_dia.dias.slice(0, dias)]);
   assert.equal(r.gasto, sem.gasto + gastoDeHoje); // o Resumo não muda
   assert.deepEqual([r.por_dia.dias, r.por_dia.livre], [sem.por_dia.dias, sem.por_dia.livre - gastoDeHoje]);
-  assert.equal(r.projecao.max, antes.projecao.max); // o gasto de hoje não entra no ritmo, só no piso do já lançado
+  assert.equal(r.projecao.max, Math.max(antes.projecao.max, r.dia_a_dia.fixas + r.dia_a_dia.gasto)); // o gasto de hoje não entra no ritmo, só no piso do já lançado (que manda no fim do mês)
 
   // banco parado há dias não segura os outros; oculto ou PJ não conta; data no futuro não passa de hoje
   lido(OUTRO, as12(menos(9)));
@@ -3210,4 +3211,260 @@ test("dinheiro digitado no jeito brasileiro vira centavos", () => {
     ["0,1", 10], ["", 0], ["-50", -5000], ["abc", null], ["1,2,3", null],
   ] as const)
     assert.equal(lerDinheiro(texto), centavos, texto);
+});
+
+// ---------------- compras a caminho ----------------
+
+/** Fotos do limite em dias seguidos, a partir de 2031-05-01 (em reais). */
+const fotos = (...saldos: number[]) => saldos.map((s, i) => ({ data: maisDias("2031-05-01", i), saldo: s * 100 }));
+const maio = (d: number) => `2031-05-${String(d).padStart(2, "0")}`;
+const chegou = (d: number, valor: number, parcelas = 1) => ({ data: maio(d), valor: valor * 100, parcelas });
+type Args = Parameters<typeof aumentosACaminho>;
+const caminho = (leituras: Args[0], chegadas: Args[1] = [], respostas: Args[2] = [], hoje = leituras.at(-1)?.data ?? maio(1)) =>
+  aumentosACaminho(leituras, chegadas, respostas, hoje).map((a) => [a.dia.slice(5), a.valor / 100, a.soma / 100]);
+
+test("compras a caminho: conta os aumentos lidos depois da última compra que chegou, sem a que já chegou", () => {
+  const f = fotos(1000, 1100, 1100, 1150);
+  assert.deepEqual(caminho(f), [["05-01", 100, 100], ["05-03", 50, 50]]); // conta na véspera; o nível antigo (1000) fica fora
+  assert.deepEqual(caminho(f, [chegou(1, 30)]), [["05-01", 70, 70], ["05-03", 50, 50]]); // a do dia 1 pode estar na leitura do dia 2
+  assert.deepEqual(caminho(f, [chegou(1, 100), chegou(3, 50)]), []);
+  assert.deepEqual(caminho(f, [chegou(1, 60), chegou(2, 40)]), [["05-03", 10, 10]]); // não dá para saber em que leitura a do dia 2 entrou: a menos
+  assert.deepEqual(caminho(f, [chegou(1, 400)]), [["05-03", 50, 50]]); // a sobra do desconto não passa para outro dia
+  assert.deepEqual(caminho(f, [{ data: "2031-04-10", valor: 9000, parcelas: 1 }]), [["05-01", 100, 100], ["05-03", 50, 50]]); // compra velha
+  assert.deepEqual([caminho([]), caminho(fotos(1000)), caminho(fotos(1000, 1000, 1000)), caminho(fotos(1000, 1000.9))], [[], [], [], []]); // sem mudança, ou só arredondamento
+  assert.deepEqual(caminho(fotos(1000, 1000, 1000, 1080), [chegou(1, 80)]), []); // leitura repetida (banco parado)
+  assert.deepEqual(caminho(fotos(1000, 1080, 1080, 1100), [chegou(1, 70), chegou(3, 20)]), []); // a sobra do dia encerrado não é compra
+  assert.deepEqual(caminho(fotos(1000, 1100, 1100, 1100), [chegou(3, 100)]), []); // recriada com data posterior
+  assert.deepEqual(caminho(fotos(1000, 1300, 1350), [chegou(3, 50)]), []); // dia fora de ordem: a menos, até ele chegar
+  assert.deepEqual(caminho(fotos(1000, 1005, 1105), [chegou(1, 100)]), [["05-02", 100, 100]]); // limite 2 dias atrasado: conta de novo até vir outra compra
+  assert.deepEqual(caminho([{ data: "2031-05-31", saldo: 0 }, { data: "2031-06-01", saldo: 7000 }]), [["05-31", 70, 70]]); // virada: o aumento do dia 1º é do mês que fechou
+  assert.equal(caminho(f, [], [], maio(11)).length, 2);
+  assert.deepEqual(caminho(f, [], [], maio(12)), [["05-03", 50, 50]]); // passou do prazo: volta para o aviso
+});
+
+test("compras a caminho: os casos das revisões; pagamento e estorno só diminuem, e a compra que chegou não fica", () => {
+  // A1 e R1: queda ainda por vir, já passada, antes das fotos, fatura maior, dois créditos. O crédito nem entra na conta
+  assert.deepEqual(caminho(fotos(1000, 1050)), [["05-01", 50, 50]]);
+  assert.deepEqual(caminho(fotos(1000, 1050, 750)), [["05-01", 50, 50]]);
+  for (const f of [fotos(1000, 700, 700, 750), fotos(1500, 500, 500, 550, 550)]) assert.deepEqual(caminho(f), [["05-03", 50, 50]]);
+  assert.deepEqual(caminho(fotos(700, 750)), [["05-01", 50, 50]]);
+  assert.deepEqual(caminho(fotos(3000, 2500, 2500)), []);
+  // B1 e pagamento junto de compras: a queda vale zero, e a compra só aparece quando chegar
+  assert.deepEqual(caminho(fotos(1000, 1000, 550)), []);
+  assert.deepEqual(caminho(fotos(1000, 1100, 400, 450)), [["05-01", 100, 100], ["05-03", 50, 50]]);
+  assert.deepEqual(caminho(fotos(1000, 1100, 1070)), [["05-01", 100, 100]]); // estorno
+  // N1: centavos da divisão, estorno na mesma leitura, e a resposta "à vista"
+  assert.deepEqual(caminho(fotos(1000, 1500), [chegou(1, 501.12, 12)]), []);
+  assert.deepEqual(caminho(fotos(1000, 1270), [chegou(1, 300, 3)]), []);
+  // o relatório dá 0 aqui, mas só se uma compra do dia 1 levar duas leituras para subir o limite. Como ela leva até a seguinte, os 100 são outra
+  assert.deepEqual(caminho(fotos(1000, 1110, 1510), [chegou(1, 60), chegou(1, 50), chegou(1, 100), chegou(2, 300, 3)]), [["05-02", 100, 100]]);
+  assert.deepEqual(caminho(fotos(1000, 1110, 1510), [chegou(1, 60), chegou(1, 50), chegou(2, 100), chegou(2, 300, 3)]), []); // a mesma, feita no dia 2
+  assert.deepEqual(caminho(fotos(1000, 1800), [chegou(1, 801.12, 12)], [{ data: maio(2), aumento: 80000, parceladas: [] }]), []);
+  // N2: valor lançado diferente do reservado, e estorno no mesmo dia
+  assert.deepEqual(caminho(fotos(1000, 1180, 1380), [chegou(2, 183), chegou(3, 200)]), []);
+  assert.deepEqual(caminho(fotos(1000, 1168, 1368), [chegou(2, 180), chegou(3, 130), chegou(3, 70)]), []);
+  // B3: o limite não mostrou o total da parcelada. Ela esconde as do mesmo dia (a menos), mas não as de depois
+  assert.deepEqual(caminho(fotos(1000, 1300), [chegou(1, 900, 9)]), []);
+  assert.deepEqual(caminho(fotos(1000, 1100, 1300, 1340), [chegou(2, 900, 9)]), [["05-03", 40, 40]]);
+});
+
+test("compras a caminho: a parcelada ocupa o limite inteira; o aumento grande espera a resposta", () => {
+  const f = fotos(1000, 1900, 1920);
+  const [grande] = aumentosACaminho(f, [], [], maio(3));
+  assert.deepEqual([grande.espera, grande.soma, grande.valor, grande.data, grande.resposta], [true, 0, 90000, maio(2), null]);
+  assert.deepEqual(caminho(fotos(1000, 1500)), [["05-01", 500, 500]]); // até R$ 500 soma direto
+  const em = (...ps: [valor: number, parcelas: number][]) => ps.map(([valor, parcelas]) => ({ valor: valor * 100, parcelas }));
+  const resposta = (parceladas: ReturnType<typeof em> | null, aumento = 900) => [{ data: maio(2), aumento: aumento * 100, parceladas }];
+  const respostas = [em(), em([100, 9]), em([100, 6]), null]; // à vista; 9x; 6x e o resto à vista; não é compra
+  assert.deepEqual(respostas.map((r) => caminho(f, [], resposta(r))[0][2]), [900, 100, 400, 0]);
+  // o aumento mudou no mesmo dia: a lista não o descreve mais, pergunta de novo; o "não é compra" fica (R2)
+  assert.equal(aumentosACaminho(f, [], resposta(em([100, 8]), 800), maio(3))[0].espera, true);
+  assert.deepEqual(caminho(f, [], resposta(null, 800))[0], ["05-01", 900, 0]);
+  // chegou a 1/9 de R$ 100: não sobra nada, com qualquer resposta ou sem nenhuma
+  for (const r of [...respostas.map((x) => resposta(x)), []]) assert.deepEqual(caminho(f, [chegou(1, 900, 9)], r), [["05-02", 20, 20]]);
+  assert.deepEqual(caminho(fotos(1000, 1900), [chegou(1, 30)], resposta(em([290, 3]))), [["05-01", 870, 290]]); // chegou só a à vista
+});
+
+test("compras a caminho: várias compras num aumento só; cada uma que chega tira só a dela, e o dia seguinte encerra", () => {
+  // a mesma forma do caso real: duas parceladas e quatro pequenas, da noite da véspera e do dia da leitura
+  const f = fotos(1000, 2260), r = [{ data: maio(2), aumento: 126000, parceladas: [{ valor: 30000, parcelas: 2 }, { valor: 5000, parcelas: 12 }] }];
+  const compras = [chegou(1, 600, 2), chegou(1, 600, 12), chegou(1, 20), chegou(1, 10), chegou(1, 15), chegou(1, 15)], mes = [300, 50, 20, 10, 15, 15];
+  assert.deepEqual(caminho(f), [["05-01", 1260, 0]]);
+  for (let quais = 0; quais < 64; quais++) {
+    const veio = (_: unknown, i: number) => (quais >> i) & 1;
+    assert.equal(caminho(f, compras.filter(veio), r)[0]?.[2] ?? 0, mes.reduce((t, v, i) => t + (veio(0, i) ? 0 : v), 0), String(quais));
+  }
+  assert.deepEqual(caminho(f, [chegou(1, 15), chegou(1, 15)], r), [["05-01", 1230, 380]]); // o dia da véspera chegou; as parceladas são do dia da leitura
+  assert.deepEqual(caminho(f, [chegou(1, 15), chegou(1, 15), chegou(2, 600, 2), chegou(2, 600, 12), chegou(2, 20), chegou(2, 10)], r), []);
+  // duas iguais: cada chegada tira uma; e os centavos da divisão ficam na 1ª
+  const iguais = [{ data: maio(2), aumento: 80000, parceladas: [{ valor: 10000, parcelas: 4 }, { valor: 10000, parcelas: 4 }] }];
+  assert.deepEqual([0, 1, 2].map((n) => caminho(fotos(1000, 1800), Array(n).fill(chegou(1, 400.08, 4)), iguais)[0]?.[2] ?? 0), [200, 100, 0]);
+});
+
+test("compras a caminho: em sequências sorteadas, nunca passa do que está no limite e ainda não chegou", () => {
+  let semente = 20311;
+  const sorteio = (de: number, ate: number) => { // semente fixa (LCG)
+    semente = (semente * 1103515245 + 12345) % 2147483648;
+    return de + Math.floor((semente / 2147483648) * (ate - de + 1));
+  };
+  let viu = 0;
+  for (let n = 0; n < 3000; n++) {
+    const foraDeOrdem = n % 3 === 0, mudou = Array<number>(15).fill(0), compras: (Args[1][number] & { total: number; leitura: number; chega: number })[] = [];
+    let chega = 0;
+    for (let d = 1; d <= 14; d++) {
+      chega = foraDeOrdem ? d + sorteio(0, 6) : Math.max(chega, d + sorteio(0, 6)); // o dia inteiro junto
+      const quantas = sorteio(0, 4), corte = sorteio(0, quantas); // as primeiras do dia entram na leitura dele; as outras, na seguinte
+      for (let i = 0; i < quantas; i++) {
+        const parcelas = sorteio(1, 8) === 1 ? sorteio(2, 12) : 1, total = sorteio(300, 60000), leitura = i < corte ? d : d + 1;
+        const primeira = total - Math.floor(total / parcelas) * (parcelas - 1); // leva os centavos da divisão
+        compras.push({ data: maio(d), valor: primeira * parcelas, parcelas, total, leitura, chega });
+        if (leitura <= 14) mudou[leitura] += total;
+      }
+      if (sorteio(1, 8) === 1) mudou[d] -= sorteio(500, 200000); // pagamento ou estorno
+    }
+    let nivel = 500000;
+    const leituras = mudou.slice(1).map((m, i) => ({ data: maio(i + 1), saldo: Math.round((nivel += m) / 100) * 100 })); // o banco arredonda para o real
+    for (let d = 2; d <= 14; d++) {
+      const falta = compras.filter((c) => c.leitura > 1 && c.leitura <= d && c.chega > d).reduce((s, c) => s + c.total, 0);
+      const aumentos = aumentosACaminho(leituras.slice(0, d), compras.filter((c) => c.chega <= d), [], maio(d)), valor = aumentos.reduce((s, a) => s + a.valor, 0);
+      assert.ok(valor <= falta + 100 * aumentos.length, `sequência ${n}, dia ${d}: ${valor} > ${falta}`);
+      if (valor) viu++;
+    }
+  }
+  assert.ok(viu > 5000);
+});
+
+test("compras a caminho no app: mesmo total no Resumo, alarme, Orçamento, Análises e MCP; resposta, saldo velho, erro e outros bancos", async () => {
+  const hoje = (await chamar("GET", "/api/ritmo")).d.hoje as string, ITEM_A = "a0a0a0a0-0000-4000-8000-000000000001";
+  const doDia = (n: number) => maisDias(hoje, n);
+  const pegar = async (url: string) => (await chamar("GET", url)).d;
+  const conexao = (campos: Record<string, string | null>) =>
+    db.prepare(`UPDATE conexoes SET ${Object.keys(campos).map((k) => `${k} = ?`).join(", ")} WHERE item_id = ?`).run(...Object.values(campos), ITEM_A);
+  const EM_ORDEM = { status: "UPDATED", status_execucao: "SUCCESS", erro: null, atualizado_pluggy: `${hoje}T12:00:00.000Z`, banco: "380" };
+  db.prepare("INSERT INTO conexoes (item_id, conector) VALUES (?, 'x')").run(ITEM_A);
+  db.prepare("INSERT INTO sincronizacoes (item_id, inicio, fim) VALUES (?, '2020-01-01', '2020-01-01')").run(ITEM_A);
+  conexao(EM_ORDEM);
+  const cartao = novaConta("CREDIT", { item: ITEM_A, saldo: 200000 });
+  db.prepare("UPDATE contas SET apelido = 'Cartão A', atualizado_em = datetime('now','localtime') WHERE id = ?").run(cartao);
+  const foto = (n: number, saldo: number) => db.prepare("INSERT OR REPLACE INTO saldos_diarios (data, origem, ref_id, saldo_centavos) VALUES (?, 'conta', ?, ?)").run(doDia(n), cartao, saldo);
+  foto(-1, 100000);
+  foto(0, 100000);
+  const dia1 = doDia(-1), mes = dia1.slice(0, 7), atual = hoje.slice(0, 7);
+  const ver = async () => {
+    const [resumo, ritmo, orc, an, contas] = await Promise.all([pegar(`/api/resumo?mes=${mes}`), pegar(`/api/ritmo?mes=${mes}`), pegar(`/api/orcamento?mes=${mes}`), pegar(`/api/analises?mes=${mes}`), pegar("/api/contas")]);
+    assert.deepEqual([ritmo.gasto, orc.gasto, an.dia_a_dia.ja_lancado], [resumo.saidas, resumo.saidas, resumo.saidas]);
+    assert.deepEqual(ritmo.a_caminho, resumo.a_caminho);
+    if (ritmo.dia_a_dia) assert.equal(ritmo.dia_a_dia.fixas - ritmo.por_dia.recorrentes + ritmo.dia_a_dia.gasto, ritmo.gasto);
+    return { resumo, ritmo, orc, an, falta: contas.contas.find((c: any) => c.id === cartao).faltas.nao_apareceu as number | null };
+  };
+  const zero = await ver(), linhas = (db.prepare("SELECT COUNT(*) AS n FROM lancamentos").get() as { n: number }).n;
+  const patrimonioAntes = await pegar("/api/patrimonio?pessoa=PF");
+  assert.deepEqual([zero.resumo.a_caminho, zero.falta], [{ total: 0, cartoes: [] }, 200000]); // resíduo antigo: só no aviso
+
+  // R$ 120 de compras de ontem: um valor só, no mês da véspera, uma vez na projeção e fora do aviso
+  foto(0, 112000);
+  const com = await ver();
+  assert.deepEqual([com.resumo.saidas - zero.resumo.saidas, com.orc.a_caminho, com.falta], [12000, 12000, 188000]);
+  assert.deepEqual(com.resumo.a_caminho.cartoes.map((c: any) => [c.nome, c.aumentos[0].dia]), [["Cartão A", dia1]]);
+  assert.deepEqual(com.resumo.porCategoria, zero.resumo.porCategoria);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM lancamentos").get() as { n: number }).n, linhas);
+  assert.deepEqual(await pegar("/api/patrimonio?pessoa=PF"), patrimonioAntes);
+  if (zero.ritmo.projecao) assert.deepEqual([com.ritmo.projecao.min, com.ritmo.projecao.max].map((v, i) => v - [zero.ritmo.projecao.min, zero.ritmo.projecao.max][i]), [12000, 12000]);
+  if (mes !== atual) assert.equal((await pegar(`/api/resumo?mes=${atual}`)).a_caminho.total, 0); // virada: fica no mês que fechou
+
+  // aumento grande: fora até responder; a resposta troca e se desfaz
+  foto(0, 190000);
+  const responder = (compra: unknown, parceladas: unknown[] = [], data = hoje, conta_id = cartao) => chamar("PUT", "/api/a-caminho", { conta_id, data, compra, parceladas });
+  const x9 = { valor: 10000, parcelas: 9 }, x6 = { valor: 10000, parcelas: 6 };
+  const somado = async () => (await ver()).resumo.saidas - zero.resumo.saidas;
+  assert.equal(await somado(), 0);
+  assert.equal((await ver()).falta, 110000); // o que espera resposta também não se repete no aviso
+  for (const [compra, parceladas, total] of [[true, [], 90000], [true, [x9], 10000], [true, [x6], 40000], [false, [], 0], [null, [], 0]] as const) {
+    const { status, d } = await responder(compra, [...parceladas]);
+    assert.deepEqual([status, d.soma, await somado()], [200, total, total]);
+  }
+  assert.deepEqual([(await responder(true, [], doDia(-1))).status, (await responder(true, [], hoje, CARTAO)).status], [404, 404]);
+  for (const ruim of [[true, [{ valor: 100, parcelas: 49 }]], [true, [{ valor: 100, parcelas: 1 }]], [true, [{ valor: -100, parcelas: 2 }]], [true, [x9, x6]], [false, [x9]], [9, []]] as const)
+    assert.equal((await responder(ruim[0], [...ruim[1]])).status, 400, JSON.stringify(ruim));
+  const { cliente, usar } = await ligarMcp();
+  const pelo = async () => [(await usar("ritmo_do_mes", { mes })).compras_a_caminho, (await usar("resumo", { meses: [mes] }))[0].compras_a_caminho];
+  assert.deepEqual((await pelo()).map((x) => [x[0].total, x[0].aumentos[0].espera_resposta]), [[0, true], [0, true]]);
+  const peloMcp = (parceladas: unknown[]) => usar("responder_compra_a_caminho", { conta_id: cartao, data: hoje, parceladas });
+  await responder(false); // "não é compra" é do Paulo: o MCP não responde por cima, nem diz isso, nem desfaz
+  assert.ok((await peloMcp([])).erro);
+  assert.equal((await chamar("PUT", "/api/a-caminho", { conta_id: cartao, data: hoje, compra: null, pelo_mcp: true })).status, 409);
+  assert.equal(await somado(), 0);
+  foto(0, 195000); // o limite mudou no mesmo dia: a decisão dele fica
+  assert.deepEqual([await somado(), !!(await peloMcp([])).erro], [0, true]);
+  foto(0, 190000);
+  await responder(null);
+  assert.deepEqual(await peloMcp([{ valor_da_parcela: 100, parcelas: 9 }]), { respondido: true, aumento: 900, no_gasto: 100 });
+  const dita = { parceladas: [{ valor_da_parcela: 100, parcelas: 9 }], resto: "à vista" };
+  assert.deepEqual((await pelo()).map((x) => [x[0].total, x[0].aumentos[0].resposta]), [[100, dita], [100, dita]]);
+  assert.match((await usar("estado")).convencoes, /JÁ ESTÁ no gasto/);
+
+  // a 1/9 chegou: só ela conta
+  novoLanc(cartao, dia1, -10000, MERCADO, { id: "caminho1", parcela: 1, total_parcelas: 9 });
+  const depois = await ver();
+  assert.deepEqual([depois.resumo.saidas - zero.resumo.saidas, depois.resumo.a_caminho.total], [10000, 0]);
+  db.exec("DELETE FROM lancamentos WHERE id = 'caminho1'; DELETE FROM respostas_aumento");
+
+  // pagamento junto de compra: a queda vale zero, e o crédito que chega não muda nada
+  foto(0, 55000);
+  assert.equal((await ver()).resumo.a_caminho.total, 0);
+  novoLanc(cartao, dia1, 50000, 20, { id: "pagou" });
+  assert.equal((await ver()).resumo.a_caminho.total, 0);
+  foto(0, 112000); // e não vira compra num aumento
+  assert.equal((await ver()).resumo.a_caminho.total, 12000);
+  db.exec("DELETE FROM lancamentos WHERE id = 'pagou'");
+
+  // a assinatura do cartão que já está no limite não é prevista de novo
+  for (const n of [-91, -61, -31]) novoLanc(cartao, doDia(n), -4000, MERCADO, { id: `assina${n}`, descricao: "ASSINATURA FICTICIA", descricao_original: "ASSINATURA FICTICIA" });
+  const previstas = async () => { const r = await pegar("/api/ritmo"); return r.dia_a_dia.fixas as number; };
+  foto(0, 100000);
+  const semAssinatura = await previstas();
+  foto(0, 104000);
+  assert.equal(await previstas(), semAssinatura - 4000);
+  foto(0, 112000); // outra compra, de outro valor: a assinatura continua prevista
+  assert.equal(await previstas(), semAssinatura);
+  db.exec("DELETE FROM lancamentos WHERE id LIKE 'assina%'");
+
+  // este banco manda a hora de Brasília marcada como UTC; os outros, UTC de verdade
+  const dia01 = `${atual}-01`, mais = (n: number) => { const d = new Date(`${dia01}T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
+  novoLanc(cartao, dia01, -1000, MERCADO, { id: "hora", parcela: 2, total_parcelas: 3, bruto: JSON.stringify({ creditCardMetadata: { purchaseDate: `${dia01}T01:30:00.000Z` } }) });
+  const hora = async () => [(await pegar(`/api/lancamentos?conta_id=${cartao}&mes=${atual}`)).itens.find((l: any) => l.id === "hora").compra_em, parcelasQueVem(hoje).find((p) => p.conta_id === cartao)?.mes];
+  assert.deepEqual(await hora(), [`${dia01} 01:30`, mais(2)]);
+  conexao({ ...EM_ORDEM, banco: "260" });
+  assert.deepEqual(await hora(), [`${maisDias(dia01, -1)} 22:30`, mais(1)]);
+  conexao(EM_ORDEM);
+  db.exec("DELETE FROM lancamentos WHERE id = 'hora'");
+
+  // não dá para saber: nada soma, e a resposta é nula, não zero
+  foto(0, 112000);
+  for (const ruim of [{ erro: "falhou" }, { status: "OUTDATED" }, { status_execucao: "PARTIAL_SUCCESS" }, { atualizado_pluggy: `${doDia(-4)}T12:00:00.000Z` }, { atualizado_pluggy: null }]) {
+    conexao({ ...EM_ORDEM, ...ruim });
+    assert.deepEqual([(await ver()).resumo.a_caminho.total, (await pegar(`/api/resumo?mes=${atual}`)).a_caminho.cartoes[0].aumentos], [0, null], JSON.stringify(ruim));
+  }
+  assert.equal((await usar("ritmo_do_mes")).compras_a_caminho[0].total, null);
+  await cliente.close();
+  conexao(EM_ORDEM);
+  db.prepare("INSERT INTO sincronizacoes (item_id, inicio, fim) VALUES (?, '2099-01-01', '2099-01-01')").run(ITEM_A); // o saldo não veio na última
+  assert.equal((await pegar(`/api/resumo?mes=${atual}`)).a_caminho.cartoes[0].aumentos, null);
+  db.prepare("DELETE FROM sincronizacoes WHERE item_id = ? AND inicio > '2098'").run(ITEM_A);
+  assert.equal((await ver()).resumo.a_caminho.total, 12000);
+
+  // outro banco, banco desconhecido, conta oculta ou PJ: nada muda
+  for (const b of ["260", "104", null]) {
+    conexao({ ...EM_ORDEM, banco: b });
+    assert.deepEqual([(await ver()).resumo.a_caminho.cartoes, (await ver()).falta], [[], 200000], String(b));
+  }
+  conexao(EM_ORDEM);
+  db.prepare("UPDATE contas SET oculta = 1 WHERE id = ?").run(cartao);
+  assert.deepEqual((await ver()).resumo.a_caminho.cartoes, []);
+  db.prepare("UPDATE contas SET oculta = 0, pessoa = 'PJ' WHERE id = ?").run(cartao);
+  assert.deepEqual([(await ver()).resumo.a_caminho.cartoes, (await pegar(`/api/resumo?mes=${mes}&pessoa=PJ`)).a_caminho.total], [[], 12000]);
+  db.prepare("DELETE FROM contas WHERE id = ?").run(cartao);
+  db.prepare("DELETE FROM saldos_diarios WHERE ref_id = ?").run(cartao);
+  db.prepare("DELETE FROM sincronizacoes WHERE item_id = ?").run(ITEM_A);
+  db.prepare("DELETE FROM conexoes WHERE item_id = ?").run(ITEM_A);
 });

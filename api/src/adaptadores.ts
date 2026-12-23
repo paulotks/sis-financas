@@ -57,6 +57,10 @@ interface Adaptador {
    * bruto (UTC); nulo na data projetada, que não tem hora.
    */
   diaNaFatura?: (data: string, momento: string | null | undefined) => string;
+  /** As compras chegam dias depois, mas o limite usado já as conta: estimar pelo aumento dele (a-caminho.ts). */
+  comprasACaminho?: true;
+  /** A hora da compra já vem em Brasília, marcada como UTC (com Z): não se tiram as 3 horas. */
+  horaLocal?: true;
 }
 
 /** Chave: código COMPE. */
@@ -78,7 +82,7 @@ const ADAPTADORES: Record<string, Adaptador> = {
     fechamentoAbreOSeguinte: true,
     diaNaFatura: (data, momento) => diaSeguinte(momento ? diaEmBrasilia(momento, data) : data),
   },
-  "380": { nome: "PicPay", fechamentoAbreOSeguinte: true },
+  "380": { nome: "PicPay", fechamentoAbreOSeguinte: true, comprasACaminho: true, horaLocal: true },
   "323": {
     nome: "Mercado Pago",
     internos: [
@@ -122,6 +126,12 @@ export const fechamentoAbreOSeguinte = (banco: string | null) => !!ADAPTADORES[b
 /** Banco sem a peça, ou que ainda não se sabe: o dia que decide a fatura é a `data` do lançamento. */
 export const diaNaFatura = (banco: string | null): NonNullable<Adaptador["diaNaFatura"]> =>
   ADAPTADORES[banco ?? ""]?.diaNaFatura ?? ((data) => data);
+
+/** Banco sem a peça, ou que ainda não se sabe: não se estima nada. */
+export const comprasACaminho = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.comprasACaminho;
+/** Banco sem a peça, ou que ainda não se sabe: a hora é UTC, como a documentação diz. */
+export const horaLocal = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.horaLocal;
+export const nomeDoBanco = (banco: string | null) => ADAPTADORES[banco ?? ""]?.nome;
 
 /** A data em Brasília (UTC−3, sem horário de verão desde 2019). Meia-noite em UTC ou em Brasília é só a data: o banco não mandou a hora. */
 function diaEmBrasilia(utc: string, senao: string) {

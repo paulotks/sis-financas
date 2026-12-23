@@ -134,6 +134,17 @@ export default function Orcamento() {
               </tr>
             </tbody>
           )}
+          {!!q.data?.a_caminho && (
+            <tbody>
+              <tr>
+                <td>Compras a caminho <span className="selo">estimativa</span></td>
+                <td className="num mudo">—</td>
+                <td className="num"><Link to={`/resumo?mes=${mes}`}>{dinheiro(q.data.a_caminho)}</Link></td>
+                <td />
+                <td className="mudo pequeno">o banco ainda não mandou</td>
+              </tr>
+            </tbody>
+          )}
         </table>
       </div>
     </section>
