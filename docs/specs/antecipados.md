@@ -33,13 +33,13 @@ Roda em toda sincronização e em toda gravação de antecipado, sempre do zero 
    - sem hora e sem nome em comum, mesmo dia, mesmas parcelas e valor até 5% diferente;
    - final diferente, só com o valor igual e o mesmo minuto (sem hora: mesmo dia e nome em comum).
 
-   A faixa foi medida na história: mais larga, compras sem relação viravam dúvida. "PAG" e "BRA", que o banco põe em quase todo nome, não valem como
-   nome em comum. Sem a hora no print aparecem bem mais dúvidas.
+   A faixa foi medida na história: mais larga, compras sem relação viravam dúvida. O nome em comum é só o da loja: o banco manda 25 posições dela
+   e depois a cidade e o país, que não contam (nem o "PAG" do começo). Sem a hora no print aparecem bem mais dúvidas.
 5. **Enquanto há dúvida, o antecipado não soma:** a oficial já soma, e contar as duas seria contar em dobro. "Juntar" confirma; "Não é esta" separa, e ele
    volta a somar.
 6. **Ao juntar**, a oficial herda categoria, descrição, notas, etiquetas e o "ignorar" editados à mão, menos o que já foi editado nela. O antecipado fica
    guardado, fora da soma e da lista, para poder separar. Separar devolve à oficial o que era dela e não junta mais aquele par.
-7. **A Pluggy apagou e recriou a oficial:** o par, a herança e o "não é esta" passam para a substituta. 
+7. **A Pluggy apagou e recriou a oficial:** o par, a herança e o "não é esta" passam para a substituta.
    **Sumiu sem substituta** (compra cancelada?): o antecipado não volta a somar sozinho. Fica em dúvida, com aviso, até o Paulo apagar ou dizer "Continua
    valendo". Se a oficial voltar, ou vier outra que case com certeza, juntam de novo; um palpite não o tira da dúvida.
 8. **15 dias** da compra sem chegar: aviso. Continua somando até o Paulo decidir.

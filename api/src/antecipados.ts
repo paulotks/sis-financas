@@ -26,8 +26,8 @@ export interface Compra {
 type Lida = Omit<Compra, "id" | "classe">;
 export interface Par { antecipado: string; oficial: string; duvida: boolean }
 
-/** As que dizem a loja: o banco põe "PAG*" e "BRA" em quase todas. */
-const palavras = (nome: string) => new Set(chaveDe(nome).split(" ").filter((p) => p.length >= 3 && p !== "pag" && p !== "bra"));
+/** As que dizem a loja. O nome do cartão vem em 40 posições: 25 da loja, a cidade e o país; "PAG*" vem em quase todos. */
+const palavras = (nome: string) => new Set(chaveDe(nome.replace(/^(.{25}).{12}[A-Z]{3}$/, "$1")).split(" ").filter((p) => p.length >= 3 && p !== "pag"));
 const emComum = (a: string, b: string) => { const p = palavras(b); return [...palavras(a)].filter((x) => p.has(x)).length; };
 const minutosEntre = (a: Lida, b: Lida) => Math.abs(Date.parse(`${a.data}T${a.hora}Z`) - Date.parse(`${b.data}T${b.hora}Z`)) / 60_000;
 const diasEntre = (a: Lida, b: Lida) => Math.abs(Date.parse(a.data) - Date.parse(b.data)) / 86_400_000;

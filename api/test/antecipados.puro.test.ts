@@ -44,6 +44,14 @@ test("casar: sem hora vale o dia; o vizinho, outro valor com o mesmo nome e o em
   assert.deepEqual(casar([lojas[0]], [c("o", 1, null, 1000, { nome: "XX" }), c("p", 1, null, 1000, { nome: "YY" })]), { a: "o?" });
 });
 
+test("casar: a cidade no fim do nome do banco não é a loja: vizinhas de valor próximo não viram dúvida", () => {
+  const doBanco = (loja: string) => `${loja.padEnd(25)}.${"PORTO BELO".padEnd(11)}BRA`; // 40 posições: loja, cidade, país
+  const a = c("a", 1, null, 10000, { nome: doBanco("PAG*CANTINA") });
+  assert.deepEqual(casar([a], [c("o", 1, null, 11000, { nome: doBanco("PAG*BANCA SOL") })]), {});
+  assert.deepEqual(casar([a], [c("o", 1, null, 11000, { nome: doBanco("CANTINA LTDA") })]), { a: "o?" });
+  assert.deepEqual(casar([{ ...a, nome: "Mercado Porto" }], [c("o", 1, null, 11000, { nome: doBanco("PAG*BANCA SOL") })]), {});
+});
+
 test("casar: um para um; iguais no mesmo dia não vão para a mesma oficial, e o par separado não volta", () => {
   const iguais = [c("a", 1, null, 1500, { nome: "Café" }), c("b", 1, null, 1500, { nome: "Café" })];
   assert.deepEqual(casar(iguais, [c("o", 1, null, 1500)]), { a: "o" }); // trocáveis: tanto faz qual
