@@ -3258,6 +3258,7 @@ test("compras a caminho: os casos das revisões; pagamento e estorno só diminue
   assert.deepEqual(caminho(fotos(1000, 1270), [chegou(1, 300, 3)]), []);
   // o relatório dá 0 aqui, mas só se uma compra do dia 1 levar duas leituras para subir o limite. Como ela leva até a seguinte, os 100 são outra
   assert.deepEqual(caminho(fotos(1000, 1110, 1510), [chegou(1, 60), chegou(1, 50), chegou(1, 100), chegou(2, 300, 3)]), [["05-02", 100, 100]]);
+  assert.deepEqual(caminho(fotos(1000, 1110, 1510), [chegou(1, 60), chegou(1, 50), chegou(2, 100), chegou(2, 300, 3)]), []); // a mesma, feita no dia 2
   assert.deepEqual(caminho(fotos(1000, 1800), [chegou(1, 801.12, 12)], [{ data: maio(2), aumento: 80000, parceladas: [] }]), []);
   // N2: valor lançado diferente do reservado, e estorno no mesmo dia
   assert.deepEqual(caminho(fotos(1000, 1180, 1380), [chegou(2, 183), chegou(3, 200)]), []);

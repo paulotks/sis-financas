@@ -33,8 +33,8 @@ O fato que sustenta a conta, conferido nos lotes reais: **o banco manda as compr
 ## Por que assim
 
 - A primeira versão casava cada compra e cada crédito com um aumento. Cada correção abria outro erro, quase sempre para mais. Esta não casa nada.
-- **A hora da compra não serve** para saber em que leitura ela entrou. A foto só guarda o dia. O horário da sincronização e o do dado do banco (fim da tarde)
-  existem só para a última leitura, e nem eles bastam: o limite demora um tempo variável para subir, e compras feitas antes da leitura às vezes só aparecem
+- **A hora da compra não serve** para saber em que leitura ela entrou. A foto só guarda o dia; o horário da sincronização não é
+  o do dado, e o do dado do banco (fim da tarde) só existe para a última leitura. Nem ele bastaria: o limite demora um tempo variável para subir, e compras feitas antes da leitura às vezes só aparecem
   na do dia seguinte. Cortar pela hora somou a mais na história.
 - Por isso o passo 4 desconta o dia D inteiro. O preço é estimar a menos nesse aumento, no máximo o que já estava na leitura de D, até a próxima compra chegar.
 - Levar de um dia para o outro o que não coube na leitura de D estimaria melhor nas sequências sorteadas, mas erra mais para mais com tarifa ou com valor
@@ -69,6 +69,6 @@ mês dos totais vêm de `lancamentos.data`, que já era o dia certo. Nada gravad
 ## Conferido
 
 - Na cópia da base (fora do Git), dia a dia, só com o que era conhecido em cada dia: nada somado a mais; a menos em alguns
-  dias, no máximo as compras de um dia. O aumento da operação de adiar compra passou de R$ 500 e ficou à espera de resposta, fora do gasto.
+  dias, no máximo as compras de um dia. A operação de adiar compra só gerou pergunta, sem somar.
 - Em sequências sorteadas com semente fixa (`api.test.ts`), em ordem e fora de ordem, com parceladas, pagamentos e estornos: nunca passa do que está no
-  limite e ainda não chegou, fora o arredondamento de R$ 1 por aumento.
+  limite e ainda não chegou, se o limite sobe até a leitura do dia seguinte, fora o arredondamento de R$ 1 por aumento.
