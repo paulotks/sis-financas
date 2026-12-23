@@ -83,6 +83,7 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
 - Lançamento ignorado ou com status REMOVIDO não soma. Entrada (em conta ou cartão) com categoria de gasto é
   estorno ou reembolso e abate a categoria; sem categoria, conta como entrada.
 - Saldo de cartão é o limite usado (já inclui parcelas futuras): não some com faturas. Mês futuro só tem as parcelas lançadas.
+  Há cartão que manda todas as parcelas no dia da compra: a data de cada parcela a confirmar é a do mês dela, posta pelo app.
 - Banco com erro, ou fora de status UPDATED com execucao SUCCESS (em estado): o dado dele pode estar velho, faltando ou repetido. Diga isso
   antes de concluir algo do mês. execucao PARTIAL_SUCCESS = o banco mandou só parte; não é caso de reautorizar.
 - saldo_lido_em de um dia anterior ao de ultimo_sync: o banco não mandou o saldo e vale o último conhecido. Diga a data ao usar o número.

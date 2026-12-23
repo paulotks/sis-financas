@@ -7,7 +7,7 @@ import { diaNaFatura, fechamentoAbreOSeguinte } from "./adaptadores.js";
 import { db } from "./db.js";
 import { menosDias, previstas, type Prevista } from "./faltas.js";
 import { chaveDe, deveCobrar, nomeDe, type Recorrente } from "./recorrentes.js";
-import { diasDoMes, somarMes } from "./ritmo.js";
+import { diaEm, diasDoMes, mesesEntre, somarMes } from "./ritmo.js";
 import { BASE_RESUMO, fimDoMes, historicoPF, LANCAMENTOS, SOMA, listarRecorrentes, reguaDoMes, somar, totaisDoMes, ultimoDiaComDado } from "./totais.js";
 import type {
   CandidatoAPagamento, CandidatosAPagamento, Compromisso, CompromissoCadastrado, CompromissoFatura, CompromissoManual, CompromissoRecorrente, Compromissos, CompromissosDoAno,
@@ -24,7 +24,6 @@ const MESES_DA_MEDIA = 2; // cartão sem fatura do banco há mais que isso: a m�
 const semParcela = (descricao: string) => descricao.replace(/\s*\d{1,2}\/\d{1,2}\s*$/, "");
 
 /** O mesmo dia de `data` em `mes`; 31 vira o último dia. */
-const diaEm = (mes: string, data: string) => `${mes}-${String(Math.min(Number(data.slice(8, 10)), diasDoMes(mes))).padStart(2, "0")}`;
 
 /**
  * As recorrentes que saem de conta no mês; a cobrança feita no cartão está na fatura e a ignorada não é recorrente. Série que trocou de meio
@@ -257,7 +256,6 @@ export const donoDoPagamento = (p: PagamentoManual, cartoes: CartaoManual[]) =>
 interface LancadoNoManual { valor: number; fatura_mes: string; descricao: string; parcela: number | null; total_parcelas: number | null }
 
 /** Quantos meses de `de` até `ate` ("AAAA-MM"). */
-const mesesEntre = (de: string, ate: string) => (Number(ate.slice(0, 4)) - Number(de.slice(0, 4))) * 12 + Number(ate.slice(5, 7)) - Number(de.slice(5, 7));
 
 /** O dia `dia` em `mes`; 31 vira o último dia. */
 const noDia = (mes: string, dia: number) => `${mes}-${String(Math.min(dia, diasDoMes(mes))).padStart(2, "0")}`;

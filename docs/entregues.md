@@ -5,6 +5,19 @@ O que falta está no [backlog](backlog.md); o mapa de tudo, no [índice](README.
 
 Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ver a skill `backlog` em `.claude/skills/`).
 
+## Parcelas futuras com a data da compra, item 91 (2026-12-23)
+
+Sem migração. Peças novas no adaptador do banco do Cartão A ([adaptadores](specs/adaptadores.md)).
+
+- **O que era:** o banco passou a mandar todas as parcelas de uma vez, a confirmar (`PENDING`), com a data da compra. O mês da compra contava a compra inteira.
+  Da 2ª em diante vinham sem o tipo de loja e com a categoria errada.
+- **Como ficou:** cada parcela a confirmar vai para o mês dela, no dia da compra (31 vira o último dia do mês). A da 2ª em diante segue a categoria da 1ª,
+  inclusive a editada à mão, sem virar edição; regra do usuário vale mais. O `bruto` não muda, e a subida do app corrige o que já estava na base.
+- **Confirmada com outro id:** valor e dia da compra iguais bastam para reconhecer a parcela, mesmo com data e descrição novas, e a edição passa para ela. A busca na
+  Pluggy recua até a compra mais antiga com parcela mudada de mês: senão ela pareceria ter sumido.
+- Conferido na cópia com compras fictícias: só mudam os meses dessas parcelas; sem elas, nada muda.
+- De fora: as já confirmadas que vêm com a data da compra (há poucas, antigas, e só nesse cartão) continuam como o banco mandou.
+
 ## Compras a caminho, item 90 (2026-12-23)
 
 Spec: [compras-a-caminho](specs/compras-a-caminho.md). Migração 19 (tabela `respostas_aumento`, só acrescenta).
