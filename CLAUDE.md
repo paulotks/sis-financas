@@ -46,6 +46,7 @@ api/src/
   patrimonio.ts   soma das posições e foto diária dos saldos
   metas.ts        o que as metas pedem por mês, progresso pela posição ligada e previsão (as rotas ficam em server.ts)
   faltas.ts       avisos do que o banco não mandou: parcelas previstas, fatura que não fecha, gasto que o limite já conta
+  a-caminho.ts    compras a caminho: o aumento do limite que os lançamentos ainda não explicam (função pura + leitura; soma no gasto, em totais.ts)
   compromissos.ts Contas do mês: contas à mão, recorrentes que saem de conta e a fatura de cada cartão, pelo vencimento, com o pago (funções puras + a leitura do mês; o ano chama a do mês 12 vezes)
   server.ts       rotas Fastify + zod; serve web/dist se existir
   mcp.ts          MCP: ferramentas sobre a API (servido em POST /mcp pelo server.ts)
@@ -107,6 +108,10 @@ web/src/
 - **Patrimônio** (`patrimonio.ts`): contas + investimentos + `bens` (linhas manuais; negativo = dívida; 0 = quitado ou vendido, que guarda a evolução; apagar muda os dias anteriores) − cartões. O saldo do cartão no Open Finance é o **limite usado** (já com parcelas futuras): nunca somar `faturas` junto. Investimento resgatado vira `status = TOTAL_WITHDRAWAL` (não some da Pluggy). Cofrinho e caixinha (`salvarReservas` em `sync.ts`) viram investimento de tipo `RESERVA`, que segue a pessoa e o "ocultar" da conta e **só soma com `contas.usa_reservas = 1`** (pergunta no cartão da conta; nulo = não respondeu, e o valor pode estar numa linha de `bens`); o que sai da lista vai a 0, nunca se apaga. A evolução vem de `saldos_diarios`: uma foto por item a cada sincronização, porque o saldo é sobrescrito. Saldo, limite e total de fatura que vêm nulos mantêm o último; `contas.atualizado_em` diz quando o saldo foi lido.
 - **Recorrentes** (`recorrentes.ts`, contas em `docs/specs/lote-5.md`): detecção refeita a cada leitura, uma linha por cobrança; `recorrencias` guarda só a decisão por `chave` (descrição original sem acento, número e símbolo: **não mude `chaveDe` nem `nomeDe`**, perde ou troca de alcance as decisões) + um valor que a cobrança já teve (0 = o nome todo, decisões antigas). Ignorada = não é recorrente; cancelada = acabou (avisa se cobrar de novo). Sugestão conta no alarme. Atrasada = a próxima cobrança antes de `ultimoDiaComDado`; parada (45 dias) conta de hoje, porque é ela que tira do alarme.
 - **Dado que falta** (`faltas.ts`, regras em `docs/specs/avisos.md`): é aviso, **nunca soma** em gasto, projeção, nível ou patrimônio, e nada é gravado. Parcela prevista só em série à parte. Falta real não se esconde; exceção de banco, só por peça do adaptador (`totalDaFatura`).
+- **Compras a caminho** (`a-caminho.ts`, spec em `docs/specs/compras-a-caminho.md`): só no banco com a peça `comprasACaminho`. Parte do **aumento** entre fotos de
+  `saldos_diarios`, nunca do nível do limite (traz resíduo antigo). Soma no gasto do mês da véspera em todo total (`totaisDoMes` e `totaisPorMes`), sem ser
+  lançamento nem ter categoria; na projeção entra uma vez, fora do ritmo. O mesmo dinheiro sai de `nao_apareceu`. Acima de R$ 500 só soma com resposta
+  (`respostas_aumento`; "não é compra" e desfazer, só na tela). `aumentos` nulo = não dá para saber, nunca zero.
 - **Contas do mês** (`compromissos.ts`, spec em `docs/specs/lote-7.md`): só PF, sem conta oculta, lente de caixa (pelo vencimento, no
   mês em que o dinheiro sai), **nunca soma** em Resumo, Orçamento, alarme, Análises, metas ou patrimônio, e não muda categoria nem lançamento
   (exceção: o valor da fatura do cartão manual, digitado aqui, refaz o resto, que soma). Linha =

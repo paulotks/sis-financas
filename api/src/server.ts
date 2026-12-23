@@ -7,6 +7,7 @@ import { z, ZodError } from "zod";
 import { candidatosPara, compromissosDoAno, compromissosDoMes, lerCadastros, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
 import { copiaDoDia, db, migrar, simplificar, transacao } from "./db.js";
 import { env } from "./env.js";
+import { comprasACaminhoDosCartoes } from "./a-caminho.js";
 import { faltasDosCartoes } from "./faltas.js";
 import { GRUPOS } from "./grupos.js";
 import { tipoDeLoja } from "./mcc.js";
@@ -17,7 +18,7 @@ import { chaveDe, deveCobrar } from "./recorrentes.js";
 import { diasDoMes, faltaParaMetas, fechadosAntes, mediana, MESES_ACUMULADO, nivelDo, projetarMes, somarMes } from "./ritmo.js";
 import { salvarConexao, sincronizar, sincronizarAtualizados } from "./sync.js";
 import {
-  BASE_RESUMO, diasComDado, ENTRADA, ESTORNO, fimDoMes, GASTO, gastosPorCategoria, historicoPF, LANCAMENTOS, listarRecorrentes, naoApareceuPF,
+  aCaminhoDoMes, BASE_RESUMO, diasComDado, ENTRADA, ESTORNO, fimDoMes, GASTO, gastosPorCategoria, historicoPF, LANCAMENTOS, listarRecorrentes, naoApareceuPF,
   NO_RESUMO, normalPorCategoria, periodo, previstasPF, reguaDoMes, SOMA, somar, totaisDoMes, totaisPorMes, ultimoDiaComDado,
 } from "./totais.js";
 import { carregarRegras, limparCacheCategorias, NOMES_FIXOS, previaDaRegra, PRIORIDADE_PADRAO, reaplicarRegras, regraIgual } from "./categorizar.js";
@@ -630,7 +631,7 @@ app.get("/api/orcamento", async (req): Promise<Orcamento> => {
   const { mes } = z.object({ mes: z.string().regex(mesRe) }).parse(req.query);
   const gastos = gastosPorCategoria(mes, "PF");
   const { cats, anteriores, orcado, esperada, origem, metas } = reguaDoMes(mes, diaDeHoje().slice(0, 7));
-  const normalDe = normalPorCategoria(anteriores);
+  const normalDe = normalPorCategoria(anteriores), a_caminho = aCaminhoDoMes(mes, "PF").total;
   const linhas = cats
     .map((c) => ({
       ...c,
@@ -652,7 +653,7 @@ app.get("/api/orcamento", async (req): Promise<Orcamento> => {
     sugerido: mediana(anteriores.map((t) => antes.find((e) => e.categoria_id === c.categoria_id && e.mes === t.mes)?.total ?? 0)),
   }));
   return {
-    mes, planejado: orcado, gasto: somar(gastos.map((g) => g.total)), linhas, sem_categoria: gastos.find((g) => g.categoria_id === null)?.total ?? 0,
+    mes, planejado: orcado, gasto: somar(gastos.map((g) => g.total)) + a_caminho, a_caminho, linhas, sem_categoria: gastos.find((g) => g.categoria_id === null)?.total ?? 0,
     renda, renda_esperada: esperada, renda_origem: origem, metas, entradas_sem_categoria: doMes.find((e) => e.categoria_id === null)?.total ?? 0,
   };
 });
@@ -736,7 +737,30 @@ app.get("/api/compromissos/manuais/:id/candidatos", async (req): Promise<Candida
   return candidatosPara(k, mes, hoje);
 });
 
+// ---------------- compras a caminho: a resposta sobre um aumento do limite (a conta fica em a-caminho.ts) ----------------
+
+/** parcelas: 0 = não é compra, 1 = à vista, N = parcelada em N; null = desfaz a resposta. */
+app.put("/api/a-caminho", async (req): Promise<Ok> => {
+  const d = z.object({ conta_id: z.string().max(100), data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), parcelas: z.number().int().min(0).max(48).nullable() }).parse(req.body);
+  const { aumento } = ouNaoEncontrado(comprasACaminhoDosCartoes(diaDeHoje()).find((c) => c.conta_id === d.conta_id)?.aumentos?.find((a) => a.data === d.data), "aumento do limite à espera da compra");
+  if (d.parcelas === null) db.prepare("DELETE FROM respostas_aumento WHERE conta_id = ? AND data = ?").run(d.conta_id, d.data);
+  else
+    db.prepare("INSERT INTO respostas_aumento (conta_id, data, valor_centavos, parcelas) VALUES (?,?,?,?) ON CONFLICT (conta_id, data) DO UPDATE SET valor_centavos = excluded.valor_centavos, parcelas = excluded.parcelas")
+      .run(d.conta_id, d.data, aumento, d.parcelas);
+  return { ok: true };
+});
+
 // ---------------- ritmo: a renda aguenta o mês? (só PF) ----------------
+
+/** A recorrente do cartão que já está numa compra a caminho (mesmo cartão, até 3 dias do previsto, cabe no valor) não conta de novo. */
+function semAsQueEstaoACaminho(lista: Recorrente[]) {
+  const livres = comprasACaminhoDosCartoes(diaDeHoje()).flatMap((c) => (c.aumentos ?? []).filter((a) => a.soma > 0).map((a) => ({ conta_id: c.conta_id, dia: a.dia, valor: a.soma })));
+  return lista.filter((r) => {
+    const a = livres.find((x) => x.conta_id === r.conta_id && x.valor + 100 >= r.valor && Math.abs(Date.parse(x.dia) - Date.parse(r.a_lancar)) <= 3 * 86_400_000);
+    if (a) a.valor -= r.valor;
+    return !a;
+  });
+}
 
 app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const hoje = diaDeHoje(), mesAtual = hoje.slice(0, 7);
@@ -744,12 +768,12 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const situacao = mes === mesAtual ? "aberto" : mes < mesAtual ? "fechado" : "futuro";
   const historico = historicoPF(mesAtual);
   const { totais, inicio, anteriores, cats, orcado, esperada, origem, metas, teto } = reguaDoMes(mes, mesAtual, historico);
-  const { entradas, saidas } = totaisDoMes(mes, "PF");
+  const { entradas, saidas, a_caminho } = totaisDoMes(mes, "PF");
   const analisado = inicio !== null && mes >= inicio;
 
   const lista = situacao === "aberto" ? listarRecorrentes("PF", hoje) : [];
   // a atrasada do mês passado ainda vem: também desconta
-  const recorrentes = somar(lista.filter((r) => deveCobrar(r) && r.a_lancar.slice(0, 7) <= mes).map((r) => r.valor));
+  const recorrentes = somar(semAsQueEstaoACaminho(lista.filter((r) => deveCobrar(r) && r.a_lancar.slice(0, 7) <= mes)).map((r) => r.valor));
   // conta fixa = cobrança de recorrente (a ignorada não é), parcela ou o resto da fatura manual; o resto é o dia a dia
   const cobrancasFixas = new Set(lista.filter((r) => r.status !== "ignorada").flatMap((r) => r.cobrancas.map((c) => c.id)));
   const gastoEntre = (de: string, ate: string, fixa?: boolean) =>
@@ -763,7 +787,9 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   });
   const fixas = situacao === "aberto" ? gastoEntre(`${mes}-01`, fimDoMes(mes), true) + recorrentes : 0;
   const diaADia = situacao === "aberto" ? parte(false) : null;
-  const projecao = diaADia && projetarMes({ dia, diasNoMes, fixas, tudo: parte(), diaADia });
+  // a compra a caminho entra uma vez, depois da conta: não é ritmo que se repita
+  const semACaminho = diaADia && projetarMes({ dia, diasNoMes, fixas, tudo: parte(), diaADia }), mais = a_caminho.total;
+  const projecao = semACaminho && { min: semACaminho.min + mais, max: semACaminho.max + mais, media: semACaminho.media + mais };
   const dias = diasNoMes - Number(hoje.slice(8)) + 1; // contando hoje
   const livre = (teto ?? 0) - saidas - recorrentes;
 
@@ -789,11 +815,12 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
     renda: { esperada, origem, recebida: entradas, extra: esperada === null ? 0 : Math.max(0, entradas - esperada) },
     orcado, gasto: saidas, sobra: entradas - saidas, metas, teto, projecao,
     nao_apareceu: situacao === "aberto" ? naoApareceuPF(hoje) : [],
+    a_caminho,
     parcelas_previstas: situacao === "futuro" ? (previstasPF(hoje).get(mes) ?? 0) : 0, // fora do gasto
     nivel: contra && nivelDo(contra.gasto, orcado, contra.renda, metas),
     falta_metas: contra ? faltaParaMetas(contra.gasto, contra.renda, metas) : 0,
     dia_a_dia: diaADia && {
-      fixas, gasto: diaADia.jaLancado, cabe: teto === null ? null : teto - fixas,
+      fixas, gasto: diaADia.jaLancado + mais, cabe: teto === null ? null : teto - fixas,
       projecao: projecao && { min: projecao.min - fixas, max: projecao.max - fixas, media: projecao.media - fixas },
     },
     por_dia: situacao === "aberto" && teto !== null ? { valor: Math.trunc(livre / dias), no_ritmo: projecao && Math.round((projecao.media - saidas) / dias), livre, dias, recorrentes } : null,
@@ -827,9 +854,10 @@ app.get("/api/analises", async (req): Promise<Analises> => {
   const regua = reguaDoMes(mes, mesAtual, historico), dados_ate = ultimoDiaComDado(hoje);
   const porDia = (m: string) => {
     const dias = db.prepare(`SELECT l.data AS data, SUM(${GASTO}) AS total ${BASE_RESUMO} GROUP BY 1`).all(...periodo(m, "PF")) as { data: string; total: number | null }[];
+    const caminho = aCaminhoDoMes(m, "PF").cartoes.flatMap((c) => c.aumentos ?? []);
     let soma = 0;
     return Array.from({ length: m === mesAtual ? diasComDado(m, dados_ate) : diasDoMes(m) }, (_, i) =>
-      (soma += dias.find((d) => Number(d.data.slice(8)) === i + 1)?.total ?? 0));
+      (soma += (dias.find((d) => Number(d.data.slice(8)) === i + 1)?.total ?? 0) + somar(caminho.filter((a) => Number(a.dia.slice(8)) === i + 1).map((a) => a.soma))));
   };
   const mes_anterior = somarMes(mes, -1);
 

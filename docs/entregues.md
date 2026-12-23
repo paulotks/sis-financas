@@ -5,6 +5,17 @@ O que falta está no [backlog](backlog.md); o mapa de tudo, no [índice](README.
 
 Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ver a skill `backlog` em `.claude/skills/`).
 
+## Compras a caminho, item 90 (2026-12-23)
+
+Spec: [compras-a-caminho](specs/compras-a-caminho.md). Migração 19 (tabela `respostas_aumento`, só acrescenta).
+
+- O gasto do mês passa a contar o que o limite do Cartão A já conta e os lançamentos ainda não, pelo **aumento** entre as fotos do limite. Linha própria
+  no Resumo, com selo de estimativa e sem categoria; o mesmo total em alarme, Orçamento, Análises e MCP.
+- Aumento acima de R$ 500 espera a resposta na tela (à vista, parcelada em N, não é compra). O MCP responde só as duas primeiras.
+- O aviso do item 69 não repete esse dinheiro. Os outros bancos não mudam.
+- Conferido na cópia, dia a dia. De fora: ver "O que fica de fora" na spec.
+- Junto: o teste da projeção no último dia com dado falhava no fim do mês (o piso do já lançado passa a mandar); era do teste.
+
 ## Contas do mês com cartão manual, itens 87 e 88 (2026-12-01)
 
 Spec: [contas-cartao-manual](specs/contas-cartao-manual.md). Só leitura: nada gravado, nenhum total muda.

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, dataCurta, dinheiro, hoje, mesAtual, nomeMes, type Lancamento } from "../lib/api";
 import Alarme from "../components/Alarme";
+import ComprasACaminho from "../components/ComprasACaminho";
 import LinhaPatrimonio from "../components/LinhaPatrimonio";
 import OferecerRegra from "../components/OferecerRegra";
 import SelectCategoria from "../components/SelectCategoria";
@@ -48,11 +49,13 @@ export default function Resumo() {
         </div>
       </div>}
 
+      {d && <ComprasACaminho d={d.a_caminho} mes={mes} />}
+
       {!!d?.pendentes && (
         <Link className="faixa" to={filtro("&pendentes=1")}>
           <span>
             <span className="alerta">●</span> {d.pendentes} lançamento(s) sem categoria
-            {d.saidas > 0 && <span className="mudo"> · {Math.floor((1 - (d.porCategoria.find((c) => c.categoria_id === null)?.total ?? 0) / d.saidas) * 100)}% do gasto categorizado</span>}
+            {d.saidas > d.a_caminho.total && <span className="mudo"> · {Math.floor((1 - (d.porCategoria.find((c) => c.categoria_id === null)?.total ?? 0) / (d.saidas - d.a_caminho.total)) * 100)}% do gasto categorizado</span>}
           </span>
           <span className="mudo">categorizar →</span>
         </Link>

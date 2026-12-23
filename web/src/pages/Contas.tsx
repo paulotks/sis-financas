@@ -186,7 +186,7 @@ function CartaoConta({ c, reservado, onEditar }: { c: Conta; reservado: number; 
             {c.vencimento && ` · vence ${dataCurta(c.vencimento)}`}
           </small>
           {!!c.faltas?.nao_apareceu && (
-            <small className="alerta">⚠ Até {dinheiro(c.faltas.nao_apareceu)} já contam no limite e ainda não apareceram nos lançamentos. Não soma no gasto.</small>
+            <small className="alerta">⚠ Até {dinheiro(c.faltas.nao_apareceu)} já contam no limite e ainda não apareceram nos lançamentos. Não soma no gasto (as compras a caminho estão no Resumo).</small>
           )}
           {c.faltas && <FaturasComFalta f={c.faltas} />}
         </>

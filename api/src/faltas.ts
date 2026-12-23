@@ -2,6 +2,7 @@
  * O que o banco não mandou (regras em docs/specs/avisos.md). É aviso: nada daqui soma em gasto, projeção, nível, orçamento ou patrimônio.
  */
 import { totalDaFatura } from "./adaptadores.js";
+import { comprasACaminhoDosCartoes } from "./a-caminho.js";
 import { db } from "./db.js";
 import { somarMes } from "./ritmo.js";
 import type { Faltas } from "./tipos.js";
@@ -165,10 +166,13 @@ export function faltasDosCartoes(hoje: string): Map<string, Faltas> {
      WHERE ct.tipo = 'CREDIT' AND l.status IS NOT 'REMOVIDO'`,
   ).all() as unknown as DaConta<Lancado>[];
   const futuras = previstas(hoje);
+  // o que já aparece como compra a caminho (somado, à espera de resposta ou "não é compra") sai daqui: é o mesmo dinheiro
+  const aCaminho = new Map(comprasACaminhoDosCartoes(hoje).map((c) => [c.conta_id, soma((c.aumentos ?? []).map((a) => a.valor))]));
+  const semACaminho = (id: string, falta: number) => (falta - (aCaminho.get(id) ?? 0) > RUIDO ? falta - (aCaminho.get(id) ?? 0) : 0);
   return new Map(cartoes.map((c) => {
     const minhas = faturas.filter((f) => f.conta_id === c.id), meus = lancados.filter((l) => l.conta_id === c.id);
     return [c.id, {
-      nao_apareceu: c.saldo !== null && c.saldo_novo ? naoApareceu(c.saldo, minhas, meus, soma(futuras.filter((p) => p.conta_id === c.id).map((p) => p.valor))) : null,
+      nao_apareceu: c.saldo !== null && c.saldo_novo ? semACaminho(c.id, naoApareceu(c.saldo, minhas, meus, soma(futuras.filter((p) => p.conta_id === c.id).map((p) => p.valor)))) : null,
       faturas: faturasQueNaoFecham(c.banco, minhas, meus, hoje),
       sem_fatura: pagamentosSemFatura(minhas, meus, hoje),
     }];

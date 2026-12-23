@@ -32,6 +32,7 @@ Comece por aqui. Como mexer nestes arquivos (abrir, especificar, entregar um ite
 | [lote-7](specs/lote-7.md): Contas do mês | 79, 80, 81 | entregue |
 | [lote-8](specs/lote-8.md): lançamentos manuais | 84 | entregue |
 | [contas-cartao-manual](specs/contas-cartao-manual.md): Contas do mês com cartão manual | 87, 88 | entregue |
+| [compras-a-caminho](specs/compras-a-caminho.md): o que o limite do cartão já conta | 90 | entregue |
 
 Itens entregues sem spec (o que se sabe ficou na própria linha, em [entregues](entregues.md)): 16, 18, 19, 41 a 62, 72 a 78, 82.
 

@@ -121,6 +121,9 @@ export const api = {
 
   resumo: (mes: string, pessoa = "PF") => req<Resumo>("GET", `/api/resumo${qs({ mes, pessoa })}`),
 
+  /** parcelas: 0 = não é compra, 1 = à vista, N = parcelada; null desfaz. */
+  responderACaminho: (d: { conta_id: string; data: string; parcelas: number | null }) => req<Ok>("PUT", "/api/a-caminho", d),
+
   recorrentes: (pessoa: string) => req<Recorrente[]>("GET", `/api/recorrentes${qs({ pessoa })}`),
   decidirRecorrente: (d: { chave: string; valor: number; status: Recorrente["status"] }) => req<Ok>("PUT", "/api/recorrentes", d),
 

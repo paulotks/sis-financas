@@ -108,9 +108,31 @@ export interface ApagarContaManual {
   total: number; // centavos, com sinal
 }
 
+/** Aumento do limite usado que os lançamentos ainda não explicam. Centavos, positivos. */
+export interface AumentoDoLimite {
+  data: string; // dia da leitura do limite; com a conta, é a chave da resposta
+  dia: string; // a véspera: o dia (e o mês) em que conta como gasto
+  aumento: number; // o do intervalo inteiro
+  valor: number; // o que ainda não chegou
+  parcelas: number | null; // a resposta: 0 = não é compra, 1 = à vista, N = parcelada; nulo = sem resposta
+  espera: boolean; // grande demais para somar sem resposta
+  soma: number; // o que entra no gasto do mês: tudo, uma parcela ou nada
+}
+/** Compras a caminho de um cartão. É estimativa: não é lançamento, não tem categoria. */
+export interface ACaminho {
+  conta_id: string;
+  nome: string;
+  aumentos: AumentoDoLimite[] | null; // nulo = saldo velho ou sincronização com erro: não dá para saber
+}
+/** As de um mês; `total` já está no gasto dele. */
+export interface ACaminhoDoMes {
+  total: number;
+  cartoes: ACaminho[];
+}
+
 /** O que o banco não mandou de um cartão. É aviso: não soma em nada. */
 export interface Faltas {
-  nao_apareceu: number | null; // teto do gasto que o limite já conta e os lançamentos não; nulo = saldo velho, não dá para saber
+  nao_apareceu: number | null; // teto do gasto que o limite já conta e os lançamentos não, sem as compras a caminho; nulo = saldo velho, não dá para saber
   faturas: { de: string; ate: string; qtd: number; diferenca: number }[]; // vencimentos seguidos com a mesma diferença; positiva = falta lançamento
   sem_fatura: { data: string; valor: number }[]; // pagamento cuja fatura não veio
 }
@@ -185,9 +207,10 @@ export interface Resumo {
   mes: string;
   pessoa: Pessoa;
   entradas: number;
-  saidas: number;
+  saidas: number; // com as compras a caminho
   pendentes: number;
   porCategoria: GastoCategoria[];
+  a_caminho: ACaminhoDoMes;
 }
 
 export interface Bem {
@@ -230,6 +253,7 @@ export interface Orcamento {
   gasto: number; // total, igual às saídas do Resumo
   linhas: LinhaOrcamento[]; // em categoria de renda (só aparece se teve saída), planejado é sempre nulo
   sem_categoria: number;
+  a_caminho: number; // compras a caminho: no gasto total, sem categoria
   renda: LinhaRenda[];
   renda_esperada: number | null;
   renda_origem: "definida" | "mediana";
@@ -254,6 +278,7 @@ export interface Ritmo {
   teto: number | null; // renda esperada menos as metas; sem renda, o orçado
   projecao: { min: number; max: number; media: number } | null;
   nao_apareceu: { conta_id: string; conta: string | null; valor: number }[]; // só no mês aberto: teto por cartão, fora de gasto
+  a_caminho: ACaminhoDoMes; // dentro de gasto; na projeção entra uma vez só, fora do ritmo
   parcelas_previstas: number; // só em mês futuro; fora de gasto
   nivel: Nivel | null;
   falta_metas: number; // quanto falta para sobrar isso (mês aberto: pela projeção)
