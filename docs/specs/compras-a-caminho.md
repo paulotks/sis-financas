@@ -48,6 +48,8 @@ chegar: senão o gasto do dia 31 sumiria no dia 1º e voltaria depois.
 
 Não entra em lançamentos, categorias, recorrentes, faturas nem patrimônio. Sai do aviso "ainda não apareceu", inclusive o que espera resposta.
 
+Compra lançada antes de o banco mandar ([antecipados](antecipados.md)) desconta do aumento e não encerra o dia.
+
 ## O que fica de fora
 
 - **Véspera:** a leitura é no fim da tarde, então parte do aumento é do próprio dia dela. Dentro do mês só muda o dia. Na virada, a compra feita no dia

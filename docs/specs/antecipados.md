@@ -47,6 +47,8 @@ O antecipado que espera **não conta como compra que chegou** (não encerra dias
   a pergunta continua.
 - Parcelada já listada na resposta sai da lista quando o resto do aumento não a comporta.
 
+- Quando a compra do banco chega, a estimativa pode cair um pouco: a que chega encerra o dia dela inteiro, e o antecipado só desconta o que ocupa. Nunca sobe.
+
 ## Outros cuidados
 
 - **Recorrentes:** o antecipado que bate com a cobrança esperada (mesmo cartão, valor a até R$ 1, até 3 dias) entra na série dela, mesmo com outro nome:
