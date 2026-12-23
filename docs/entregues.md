@@ -16,7 +16,7 @@ Sem migração. Peças novas no adaptador do banco do Cartão A ([adaptadores](s
 - **Confirmada com outro id:** valor e dia da compra iguais bastam para reconhecer a parcela, mesmo com data e descrição novas, e a edição passa para ela. A busca na
   Pluggy recua até a compra mais antiga com parcela mudada de mês: senão ela pareceria ter sumido.
 - Conferido na cópia com compras fictícias: só mudam os meses dessas parcelas; sem elas, nada muda.
-- De fora: as já confirmadas que vêm com a data da compra (há poucas, antigas, e só nesse cartão) continuam como o banco mandou.
+- De fora: as já confirmadas que caem juntas no mesmo mês (há poucas, neste e em outros dois cartões) continuam como o banco mandou.
 
 ## Compras a caminho, item 90 (2026-12-23)
 
