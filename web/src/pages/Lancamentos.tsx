@@ -372,7 +372,7 @@ function Linha({ l, categorias, onSalvar, aberto, onEstorno, pagaCartao, editand
       </tr>
     );
   return (
-    <tr className={!l.soma ? "ignorado" : l.categoria_id === null ? "pendente" : ""}>
+    <tr className={l.antecipado?.situacao === "conferir" ? "conferir" : !l.soma ? "ignorado" : l.categoria_id === null ? "pendente" : ""}>
       <td className="c-data mudo">{dataCurta(l.data)}</td>
       <td className="c-desc">
         <input

@@ -47,6 +47,7 @@ api/src/
   metas.ts        o que as metas pedem por mês, progresso pela posição ligada e previsão (as rotas ficam em server.ts)
   faltas.ts       avisos do que o banco não mandou: parcelas previstas, fatura que não fecha, gasto que o limite já conta
   a-caminho.ts    compras a caminho: o aumento do limite que os lançamentos ainda não explicam (função pura + leitura; soma no gasto, em totais.ts)
+  antecipados.ts  compra lançada antes de o banco mandar: casar com a oficial, herdar, separar (casar é função pura; `conciliar` grava)
   compromissos.ts Contas do mês: contas à mão, recorrentes que saem de conta e a fatura de cada cartão, pelo vencimento, com o pago (funções puras + a leitura do mês; o ano chama a do mês 12 vezes)
   server.ts       rotas Fastify + zod; serve web/dist se existir
   mcp.ts          MCP: ferramentas sobre a API (servido em POST /mcp pelo server.ts)
@@ -80,6 +81,7 @@ web/src/
 - Saída campo a campo, nunca a linha inteira: número da conta e `bruto` não saem. Dinheiro em **reais** só nessa borda.
 - Sem conectar banco, apagar, trocar PF/PJ, bens, responder se a conta usa cofrinho, encerrar meta, ligá-la a uma posição ou marcar lançamento como ignorado: muda os totais e fica só na tela (o teste confere a lista de ferramentas). PF é o padrão.
 - **Exceção: conta e lançamento manual** (item 84, `docs/specs/lote-8.md`): o MCP faz tudo o que a tela faz, inclusive criar e apagar a conta manual (com PF/PJ) e o lançamento manual. **Apagar é em duas etapas:** a primeira chamada devolve o que vai sumir (conta: quantos lançamentos e o total; lançamento: descrição e valor), a segunda só apaga repetindo esses números. Não conte com o agente perguntar antes. Vale só para o que é manual: conta e lançamento do banco continuam sem apagar pelo MCP.
+- **Antecipado** (item 92): o MCP lança (várias, tudo ou nada), edita e apaga em duas etapas, como no manual. **Juntar e separar ficam só na tela.**
 - Recorrente: o MCP só **propõe** (`propor_recorrente`, coluna `proposta`); nada muda até o Paulo aceitar na tela. Nunca ligue o MCP ao `PUT /api/recorrentes`.
 - Compra a caminho: o MCP só diz quais são as parceladas, com o resto à vista (`responder_compra_a_caminho`); "não é compra" e desfazer ficam na tela, e a API recusa o MCP por cima de "não é compra" (`pelo_mcp`).
 - Conta à mão (Contas do mês): o MCP cria e edita (`definir_compromisso`) e marca ou desfaz o pago (`marcar_compromisso_pago`); **não apaga** (o teste confere).
@@ -116,6 +118,11 @@ web/src/
   por dia inteiro e em ordem: só contam os aumentos lidos **depois da última compra que chegou**, e do primeiro deles saem as que já chegaram desde a leitura
   anterior. Queda vale zero e crédito **não entra** na conta: na dúvida, soma a menos. Não tente casar compra com aumento nem usar a hora dela (não prevê a leitura).
   `aumentos` nulo = não dá para saber, nunca zero.
+- **Antecipados** (`antecipados.ts`, spec em `docs/specs/antecipados.md`): só no banco com a peça `antecipados`. É uma linha de `lancamentos`
+  (`antecipado-<uuid>`, `bruto` nulo, sempre a 1ª parcela), então soma sem SQL novo; a tabela `antecipados` guarda hora, final e o par.
+  `conciliar` refaz os pares em toda sincronização (depois de `removerSumidos`) e em toda gravação. Com par, firme ou em dúvida, a oficial soma e o
+  antecipado fica `REMOVIDO`. Só casa com compra à vista ou 1ª parcela. Dúvida nunca vira par firme sozinha; par separado não volta. Em compras a
+  caminho ele **não é compra que chegou** (não encerra dias): desconta parcela × N do aumento.
 - **Contas do mês** (`compromissos.ts`, spec em `docs/specs/lote-7.md`): só PF, sem conta oculta, lente de caixa (pelo vencimento, no
   mês em que o dinheiro sai), **nunca soma** em Resumo, Orçamento, alarme, Análises, metas ou patrimônio, e não muda categoria nem lançamento
   (exceção: o valor da fatura do cartão manual, digitado aqui, refaz o resto, que soma). Linha =

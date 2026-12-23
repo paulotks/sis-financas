@@ -57,7 +57,7 @@ export default function Resumo() {
             <span className="alerta">●</span>{" "}
             {[
               d.antecipados.conferir > 0 && `${d.antecipados.conferir} ${d.antecipados.conferir > 1 ? "antecipados parecem" : "antecipado parece"} já ter chegado, e não ${d.antecipados.conferir > 1 ? "somam" : "soma"} até você conferir`,
-              d.antecipados.atrasados > 0 && `${d.antecipados.atrasados} há mais de 15 dias sem o banco mandar`,
+              d.antecipados.atrasados > 0 && `${d.antecipados.atrasados} ${d.antecipados.atrasados > 1 ? "antecipados" : "antecipado"} há mais de 15 dias sem o banco mandar`,
             ].filter(Boolean).join(" · ")}
           </span>
           <span className="mudo">conferir →</span>

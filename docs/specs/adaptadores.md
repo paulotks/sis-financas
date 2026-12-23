@@ -22,6 +22,8 @@ precisa. Banco sem peculiaridade não tem entrada no mapa, e isso é o adaptador
 | `diaNaFatura` (item 86) | o dia que põe a compra (saída) num ciclo, quando não é a `data`; só Contas do mês usa | Nubank (260): a véspera do fechamento, pela data de Brasília, já é da seguinte |
 | `comprasACaminho` (item 90) | as compras chegam dias depois, mas o limite já as conta: estima pelo aumento dele ([compras-a-caminho](compras-a-caminho.md)) | o banco do Cartão A |
 | `horaLocal` (item 90) | a hora da compra já vem em Brasília, marcada como UTC: não se tiram as 3 horas | o banco do Cartão A |
+| `semHora` (item 92) | o horário fixo que o banco manda quando não sabe a hora: vira só a data | o banco do Cartão A |
+| `antecipados` (item 92) | aceita lançar a compra antes de ela chegar ([antecipados](antecipados.md)) | o banco do Cartão A |
 
 **Fica de fora até ter caso:** a tradução da lista da conta (65 e 66). Quando vier, entra em `sincronizarItem`, com
 a lista inteira da conta em mãos, antes de `salvarTransacoes` e `removerSumidos` (os dois comparam datas). `bruto` continua como o banco mandou.

@@ -5,6 +5,22 @@ O que falta está no [backlog](backlog.md); o mapa de tudo, no [índice](README.
 
 Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ver a skill `backlog` em `.claude/skills/`).
 
+## Lançamentos antecipados, item 92 (2026-12-23)
+
+Spec: [antecipados](specs/antecipados.md). Migração 20 (tabelas `antecipados` e `antecipados_separados`, só acrescenta).
+
+- A IA lê o print da fatura do Cartão A e, com o ok, lança as compras pelo MCP (tudo ou nada; repetir não duplica). Cada uma já soma no mês, uma
+  parcela só, com categoria e o selo "antecipado". Também dá para lançar na tela, em Lançamentos.
+- Quando a do banco chega, o app junta sozinho: fica a do banco, com o que foi editado à mão. Se não é certeza, não junta: pede para conferir e, até lá, só a do
+  banco soma. Separar não volta a juntar o mesmo par, nem se a Pluggy recriar a compra.
+- Compras a caminho: o antecipado desconta do aumento a compra inteira (parcela × N). O aumento todo explicado some, com a pergunta.
+- 15 dias sem chegar: aviso no Resumo e na linha; continua somando.
+- Junto: a compra do Cartão A sem hora mostrava "às 19:00", um horário que o banco inventa (peça `semHora`).
+- Conferido na cópia: compras já existentes trocadas por antecipados e devolvidas em ordem, ao contrário e pela metade. Nenhuma juntou errado, o total dos
+  lançamentos não mudou em nenhum passo, e sem antecipado as respostas de PF, PJ e dos outros bancos são as mesmas de antes (menos o "19:00").
+  Mais um sorteio de compras fictícias em `antecipados.puro.test.ts` (`SORTEIO=20000` roda o longo).
+- De fora: ver "O que fica de fora" na spec.
+
 ## Compras a caminho, item 90 (2026-12-23)
 
 Spec: [compras-a-caminho](specs/compras-a-caminho.md). Migração 19 (tabela `respostas_aumento`, só acrescenta).

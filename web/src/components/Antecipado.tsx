@@ -15,7 +15,7 @@ export function AcoesAntecipado({ l, editando, onEditar, onAviso }: { l: Lancame
     onSuccess: (feito) => {
       setEscolhendo(false);
       onAviso(feito);
-      return qc.invalidateQueries();
+      return qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "oficiais" }); // a escolha fechou: o antecipado pode nem existir mais
     },
     onError: (e) => onAviso(`Erro: ${e.message}`),
   });
@@ -55,7 +55,7 @@ export function AcoesAntecipado({ l, editando, onEditar, onAviso }: { l: Lancame
 }
 
 function Oficiais({ l, ocupado, onEscolher }: { l: Lancamento; ocupado: boolean; onEscolher: (o: Lancamento) => void }) {
-  const oficiais = useQuery({ queryKey: ["oficiais", l.id], queryFn: () => api.oficiaisDoAntecipado(l.id) });
+  const oficiais = useQuery({ queryKey: ["oficiais", l.id], queryFn: () => api.oficiaisDoAntecipado(l.id), gcTime: 0 });
   return (
     <div className="compras oficiais">
       {oficiais.isLoading && <p className="mudo">Procurando…</p>}

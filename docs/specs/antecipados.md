@@ -1,8 +1,8 @@
 # Lançamentos antecipados
 
-> Status: **em andamento**. Voltar ao [índice](../README.md).
+> Status: **entregue**. Voltar ao [índice](../README.md).
 
-Item 91 ([entregues](../entregues.md)). Aprovado pelo Paulo em 2026-12-23. Base: [compras-a-caminho](compras-a-caminho.md).
+Item 92 ([entregues](../entregues.md)). Aprovado pelo Paulo em 2026-12-23. Base: [compras-a-caminho](compras-a-caminho.md).
 
 **Por quê:** as compras do Cartão A levam dias para chegar. As compras a caminho dizem *quanto*, mas não *o quê*. O Paulo manda à IA um print da
 fatura, a IA lança as compras pelo MCP, elas já entram no mês com categoria, e a oficial, quando chega, toma o lugar.

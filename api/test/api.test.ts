@@ -2848,7 +2848,7 @@ test("conta à mão na API e no MCP: só saída de conta PF acha o pagamento; ma
   }
   assert.ok(situacoes[0] === null && situacoes[1] === "paga" && ["a_pagar", "atrasada"].includes(situacoes[2]) && situacoes[3] === "a_pagar", JSON.stringify(situacoes));
 
-  // MCP: cria, edita e marca; não apaga (só se apaga o manual, lote 8, e o antecipado, item 91)
+  // MCP: cria, edita e marca; não apaga (só se apaga o manual, lote 8, e o antecipado, item 92)
   const { cliente, usar } = await ligarMcp();
   assert.ok((await cliente.listTools()).tools.every((t) => !/apag|exclu|remov/.test(t.name) || /^apagar_((conta|lancamento)_manual|antecipado)$/.test(t.name)));
   const m = await usar("definir_compromisso", { nome: "Aula de Canto", valor: 250, dia: 20 });
