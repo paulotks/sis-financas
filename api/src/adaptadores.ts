@@ -209,12 +209,25 @@ const mesmaDivisao = <T extends { conta_id: string; total_parcelas: number | nul
   a.conta_id === b.conta_id && a.total_parcelas === b.total_parcelas && Math.abs(a.valor_centavos - b.valor_centavos) <= a.total_parcelas!;
 
 /**
- * A parcela que ainda vai cair (PENDING), da 2ª em diante, com a data da compra: passa para o mês dela, no dia da compra. A que já caiu
- * (POSTED) fica como veio. Os meses saem da fatura prevista dela e da 1ª, mas só com a 1ª também PENDING: na confirmada esse campo passa a ser
- * outra coisa (o mês da compra). Sem isso, parcela − 1.
+ * Só as compras daqui em diante têm a parcela confirmada corrigida. Há confirmadas antigas com o mesmo defeito, mas elas mudariam meses já
+ * fechados e conferidos: só mudam se o Paulo pedir (aí é só apagar esta data).
+ */
+const CONFIRMADAS_DESDE = "2026-12-01";
+/** Confirmada a menos disto da compra não é a data dela: a 2ª cai cerca de um mês depois. Com folga: o banco às vezes põe uns dias a mais. */
+const DIAS_PERTO_DA_COMPRA = 15;
+
+/**
+ * A parcela da 2ª em diante com a data da compra passa para o mês dela, no dia da compra: a que ainda vai cair (PENDING) e a confirmada
+ * (POSTED), que no histórico também veio assim. São parcela − 1 meses; na PENDING, os da fatura prevista dela menos a da 1ª, se a 1ª também
+ * for PENDING (na confirmada esse campo passa a ser outra coisa, o mês da compra).
  */
 function parcelaNoMesDela(p: ParcelaDoBanco, todas: ParcelaDoBanco[]) {
-  if (p.parcela < 2 || p.status !== "PENDING" || (p.compra ?? p.dia) !== p.dia) return p.dia;
+  if (p.parcela < 2) return p.dia;
+  if (p.status !== "PENDING") {
+    const perto = p.compra && p.compra >= CONFIRMADAS_DESDE && Date.parse(p.dia) - Date.parse(p.compra) < DIAS_PERTO_DA_COMPRA * 86_400_000;
+    return perto ? diaEm(somarMes(p.compra!.slice(0, 7), p.parcela - 1), p.compra!) : p.dia;
+  }
+  if ((p.compra ?? p.dia) !== p.dia) return p.dia;
   const primeira = todas.find((x) => x.parcela === 1 && mesmaDivisao(x, p) && (x.compra ?? x.dia) === p.dia);
   if (!p.compra && !primeira) return p.dia; // nada diz que esse dia é o da compra
   const meses = p.fatura && primeira?.fatura && primeira.status === "PENDING" ? mesesEntre(primeira.fatura, p.fatura) : p.parcela - 1;

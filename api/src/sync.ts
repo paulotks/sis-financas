@@ -285,9 +285,11 @@ export async function sincronizarItem(itemId: string, desde?: string): Promise<R
     for (const c of contas) {
       // Relê a janela inteira: a Pluggy cria lançamentos com data passada e parcelas com data futura, então partir
       // do "último lançamento" deixaria buracos. São poucas páginas de 500.
-      // A parcela que mudamos de mês ainda está na Pluggy com a data da compra: sem recuar até ela, pareceria ter sumido.
-      const { compra } = db.prepare(`SELECT date(MIN(${DIA_DO_BANCO}), '-1 day') AS compra FROM lancamentos WHERE conta_id = ? AND status = 'PENDING' AND data > ${DIA_DO_BANCO}`)
-        .get(c.id) as { compra: string | null };
+      // A parcela que mudamos de mês ainda está na Pluggy com a data da compra: sem recuar até ela, pareceria ter sumido. Só importa a que
+      // removerSumidos confere (o mesmo prazo): passado ele, a compra deixa de puxar a busca. O limite é na data da parcela, e não na da
+      // compra, senão as últimas de uma compra em mais de 12x seriam apagadas.
+      const { compra } = db.prepare(`SELECT date(MIN(${DIA_DO_BANCO}), '-1 day') AS compra FROM lancamentos WHERE conta_id = ? AND data > ? AND data > ${DIA_DO_BANCO}`)
+        .get(c.id, diasAtras(DIAS_CONFERENCIA)) as { compra: string | null };
       const de = [desde ?? diasAtras(env.syncDiasIniciais), compra ?? "9999"].sort()[0];
       const lista: PTransacao[] = [];
       for await (const pagina of pluggy.transacoes(c.id, de)) lista.push(...pagina);

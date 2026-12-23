@@ -3478,9 +3478,14 @@ test("parcela futura com a data da compra: vai para o mês dela só no banco com
   // a fatura prevista manda, contada da 1ª; com a 1ª já confirmada o campo dela não serve de base
   assert.equal(com(p(2, { fatura: "2031-04" }), p(1, { fatura: "2031-02" })), "2031-03-31");
   assert.equal(com(p(2, { fatura: "2031-03" }), p(1, { fatura: "2031-01", status: "POSTED" })), "2031-02-28");
-  // confirmada, ou que já veio com a data dela: fica; sem o dia da compra, só com a 1ª no mesmo dia
-  assert.deepEqual([com(p(2, { status: "POSTED" })), com(p(2, { dia: "2031-03-05" }))], ["2031-01-31", "2031-03-05"]);
+  // que já veio com a data dela: fica; sem o dia da compra, só com a 1ª no mesmo dia
+  assert.equal(com(p(2, { dia: "2031-03-05" })), "2031-03-05");
   assert.deepEqual([com(p(2, { compra: null })), com(p(2, { compra: null }), p(1))], ["2031-01-31", "2031-02-28"]);
+  // confirmada: a menos de 15 dias da compra não é a data dela; a 1ª, a que caiu mesmo e a de compra antiga ficam
+  const caiu = (parcela: number, dia: string, compra = "2031-01-31") => com(p(parcela, { status: "POSTED", dia, compra }));
+  assert.deepEqual([caiu(2, "2031-01-31"), caiu(2, "2031-02-02"), caiu(3, "2031-02-14")], ["2031-02-28", "2031-02-28", "2031-03-31"]);
+  assert.deepEqual([caiu(1, "2031-01-31"), caiu(2, "2031-02-15"), caiu(2, "2031-03-04")], ["2031-01-31", "2031-02-15", "2031-03-04"]);
+  assert.deepEqual([caiu(2, "2026-11-30", "2026-11-30"), caiu(2, "2026-12-01", "2026-12-01")], ["2026-11-30", "2027-01-01"]);
 });
 
 test("parcelas que chegam todas juntas: uma por mês, com a categoria da 1ª; a confirmada com outro id, data e descrição não conta em dobro", async () => {
@@ -3549,6 +3554,65 @@ test("parcelas que chegam todas juntas: uma por mês, com a categoria da 1ª; a 
   assert.notDeepEqual(datas("loja doze"), certas);
   transacao(datarParcelas);
   assert.deepEqual([datas("loja doze"), lanc("loja doze-caiu").notas], [certas, "minha"]);
+
+  db.prepare("DELETE FROM lancamentos WHERE conta_id = ?").run(CARTAO);
+  db.prepare("UPDATE conexoes SET banco = ? WHERE item_id = ?").run(antes.banco, ITEM);
+  contasFalsas = contasAntes;
+  paginas = [[]];
+});
+
+test("parcela confirmada com a data da compra: 12x mês a mês, sempre uma por mês, com a edição; no fim, a compra para de puxar a busca", async (t) => {
+  const antes = db.prepare("SELECT banco FROM conexoes WHERE item_id = ?").get(ITEM) as { banco: string | null };
+  const contasAntes = contasFalsas;
+  contasFalsas = [{ id: CARTAO, type: "CREDIT", name: "Cartão" }];
+  db.prepare("UPDATE conexoes SET banco = '380' WHERE item_id = ?").run(ITEM);
+  t.mock.timers.enable({ apis: ["Date"] });
+  const COMPRA = "2026-12-10", meses = Array.from({ length: 12 }, (_, k) => somarMes("2026-12", k));
+  const linhas = () => db.prepare("SELECT id, data, status, notas FROM lancamentos WHERE conta_id = ? AND parcela IS NOT NULL ORDER BY parcela").all(CARTAO) as { id: string; data: string; status: string; notas: string | null }[];
+  const buscouDesde = () => new URL(urls.at(-1)!, "http://x").searchParams.get("dateFrom")!.slice(0, 10);
+
+  for (const { idNovo, depois, primeiraJa } of [
+    { idNovo: true, depois: 0, primeiraJa: true },
+    { idNovo: true, depois: 2, primeiraJa: false },
+    { idNovo: false, depois: 0, primeiraJa: false },
+    { idNovo: false, depois: 2, primeiraJa: true },
+  ]) {
+    const caso = JSON.stringify({ idNovo, depois, primeiraJa });
+    db.prepare("DELETE FROM lancamentos WHERE conta_id = ?").run(CARTAO);
+    /** A lista do banco com as parcelas até `ate` confirmadas. */
+    const doBanco = (ate: number) => [tx("anterior", 0, { date: "2026-11-20T03:00:00.000Z" }), ...Array.from({ length: 12 }, (_, i) => {
+      const n = i + 1, caiu = n <= ate, hora = n === 1 ? "14:20:31.001Z" : "19:00:00.001Z";
+      return tx(caiu && idNovo ? `p${n}-caiu` : `p${n}`, 0, {
+        date: caiu && n > 1 ? `${maisDias(COMPRA, depois)}T03:00:00.000Z` : `${COMPRA}T${hora}`, status: caiu ? "POSTED" : "PENDING", amount: 100 + (n === 1 ? 0.04 : 0),
+        description: caiu || n === 1 ? `loja PARC${String(n).padStart(2, "0")}/12` : "loja",
+        creditCardMetadata: { installmentNumber: n, totalInstallments: 12, purchaseDate: `${COMPRA}T${hora}`, billForecastDate: caiu ? "2026-12" : somarMes("2026-12", n) },
+      });
+    })];
+    t.mock.timers.setTime(Date.parse("2026-12-12T15:00:00Z"));
+    paginas = [doBanco(primeiraJa ? 1 : 0)];
+    await sync();
+    db.prepare("UPDATE lancamentos SET notas = 'da ' || parcela WHERE conta_id = ? AND parcela IN (2, 7)").run(CARTAO);
+    for (const [k, mes] of meses.entries()) {
+      t.mock.timers.setTime(Date.parse(`${mes}-15T15:00:00Z`));
+      paginas = [doBanco(k + 1)];
+      await sync();
+      await sync(); // de novo, sem novidade: nada muda
+      assert.deepEqual(linhas().map((l) => l.data), meses.map((m) => `${m}-10`), `${caso} em ${mes}`);
+      assert.equal(linhas().filter((l) => l.status === "POSTED").length, k + 1, caso);
+      assert.deepEqual(linhas().flatMap((l) => l.notas ?? []), ["da 2", "da 7"], caso);
+    }
+    // todas confirmadas e a compra há mais de um ano: a última ainda está na conferência, então a busca tem de alcançá-la
+    t.mock.timers.setTime(Date.parse("2027-12-20T15:00:00Z"));
+    await sync();
+    assert.equal(buscouDesde(), maisDias(COMPRA, depois - 1), caso); // a véspera da data que o banco deu a ela
+
+    // passados os 60 dias da última, a busca volta ao ano de sempre; a Pluggy não manda mais a compra e nada some
+    t.mock.timers.setTime(Date.parse("2028-01-20T15:00:00Z"));
+    paginas = [[tx("nova", 0, { date: "2027-02-01T03:00:00.000Z" })]];
+    await sync();
+    assert.equal(buscouDesde(), "2027-01-20", caso);
+    assert.deepEqual(linhas().map((l) => l.data), meses.map((m) => `${m}-10`), caso);
+  }
 
   db.prepare("DELETE FROM lancamentos WHERE conta_id = ?").run(CARTAO);
   db.prepare("UPDATE conexoes SET banco = ? WHERE item_id = ?").run(antes.banco, ITEM);
