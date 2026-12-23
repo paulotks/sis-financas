@@ -172,10 +172,10 @@ test("ao juntar, a oficial herda o que foi editado à mão, sobrevive a trocar d
   lista = [antiga, oficial("n1", -2, "10:01", 80, { nome: "PAG*O1" }), oficial("n2", -2, "12:00", 70, { nome: "PAG*O2" })];
   await sync();
   assert.deepEqual([campos(await um("n1")), (await um("n2")).juntou.id, (await total()).soma], [[3, true, "Presente", "da festa", ["festa"], a.id], b.id, 150]);
-  // some e só volta depois: enquanto isso o antecipado soma; quando volta, junta de novo
+  // some e só volta depois: enquanto isso fica em dúvida, sem somar; quando volta, junta de novo
   lista = [antiga, oficial("outra", -2, "18:00", 5)];
   await sync();
-  assert.deepEqual([(await um(a.id)).antecipado.situacao, (await total()).soma], ["esperando", 155]);
+  assert.deepEqual([(await um(a.id)).antecipado.situacao, (await total()).soma], ["conferir", 5]);
   lista = [antiga, oficial("m1", -2, "10:01", 80, { nome: "PAG*O1" }), oficial("m2", -2, "12:00", 70, { nome: "PAG*O2" }), oficial("outra", -2, "18:00", 5)];
   await sync();
   assert.deepEqual([campos(await um("m1")), (await total()).soma], [[3, true, "Presente", "da festa", ["festa"], a.id], 155]);
@@ -185,7 +185,7 @@ test("ao juntar, a oficial herda o que foi editado à mão, sobrevive a trocar d
   assert.equal((await chamar("DELETE", `/api/lancamentos/antecipados/${a.id}/oficial`)).status, 200);
   assert.deepEqual(campos(await um("m1")), [5, false, "PAG*O1", "outra nota", [], undefined]);
   await sync();
-  assert.deepEqual([(await um(a.id)).antecipado, (await total()).soma], [{ situacao: "esperando", atrasado: false, oficial: null }, 235]);
+  assert.deepEqual([(await um(a.id)).antecipado, (await total()).soma], [{ situacao: "esperando", atrasado: false, sumiu: false, oficial: null }, 235]);
   lista[1] = oficial("k1", -2, "10:01", 80, { nome: "PAG*O1" }); // nem recriada
   await sync();
   assert.deepEqual([(await um("k1")).notas, (await um(a.id)).antecipado.situacao, (await total()).soma], ["outra nota", "esperando", 235]);
@@ -276,6 +276,145 @@ test("apagar um antecipado que ocupava a compra em dúvida: ela junta com o outr
   const juntos = [await um(a.id), await um(b.id)].filter(Boolean);
   for (const l of juntos.slice(0, 1)) await chamar("DELETE", `/api/lancamentos/antecipados/${l.id}?${new URLSearchParams({ descricao: l.descricao, valor: String(l.valor_centavos) })}`);
   assert.deepEqual([(await parcelas("p")).map((l) => l.categoria_id), !!(await parcelas("p"))[0].juntou], [[3, 3, 3], true]);
+});
+
+test("T1: editar loja, valor, data ou hora e repetir o print não grava de novo: esperando, juntada ou separada", async () => {
+  const edicoes: [string, object, number][] = [["loja", { descricao: "Nome Certo" }, 15], ["valor", { valor: 1650 }, 16.5], ["data", { data: dia(-2) }, 15], ["hora", { hora: "11:45" }, 15]];
+  for (const [campo, edicao, certo] of edicoes) for (const hora of ["10:00", null]) for (const situacao of ["esperando", "juntado", "separado"]) {
+    const onde = `${campo}, ${hora ?? "sem hora"}, ${situacao}`;
+    db.exec("DELETE FROM lancamentos");
+    lista = [];
+    const print = compra(-1, hora, 15, "Banca Lida");
+    const { gravados: [a] } = await lancar(print);
+    const { d } = await chamar("PATCH", `/api/lancamentos/antecipados/${a.id}`, edicao);
+    if (situacao !== "esperando") {
+      lista = [oficial("o1", d.data === dia(-2) ? -2 : -1, d.compra_em.slice(11) || null, certo)];
+      await sync();
+      assert.equal((await um("o1")).juntou?.id, a.id, onde);
+      if (situacao === "separado") await chamar("DELETE", `/api/lancamentos/antecipados/${a.id}/oficial`);
+    }
+    const antes = await total();
+    for (const repetido of [print, { ...print, ...edicao }]) { // o print como veio, e já com a correção
+      const r = await lancar(repetido);
+      assert.deepEqual([r.gravados.length, r.ja_existiam.map((l) => l.id)], [0, [a.id]], onde);
+    }
+    assert.deepEqual(await total(), antes, onde);
+  }
+});
+
+test("T2: a oficial quase igual vira dúvida e o antecipado não soma até conferir; a claramente diferente, não", async () => {
+  const casos: [string, object, ReturnType<typeof oficial>, number][] = [
+    ["final lido errado", compra(-1, "10:00", 30, "Banca", { cartao_final: "1112" }), oficial("o1", -1, "10:00", 30), 30],
+    ["mesma loja, 2 minutos, 100 x 110", compra(-1, "10:00", 100, "Cantina Sol"), oficial("o1", -1, "10:02", 110, { nome: "PAG*CANTINA" }), 110],
+    ["sem hora, 100 x 105, outro nome", compra(-1, null, 100, "Cantina Sol"), oficial("o1", -1, "10:02", 105, { nome: "XPTO SA" }), 105],
+    ["sem hora, mesma loja, 100 x 115", compra(-1, null, 100, "Cantina Sol"), oficial("o1", -1, "10:02", 115, { nome: "PAG*CANTINA" }), 115],
+    ["sem hora, mesma loja, 3x era 2x", compra(-1, null, 30, "Cantina Sol", { parcelas: 3 }), oficial("o1", -1, "10:02", 30, { nome: "PAG*CANTINA", de: 2 }), 30],
+    ["sem hora, mesma loja, 2 dias depois", compra(-3, null, 30, "Cantina Sol"), oficial("o1", -1, "10:02", 30, { nome: "PAG*CANTINA" }), 30],
+  ];
+  for (const [onde, print, o, certo] of casos) {
+    db.exec("DELETE FROM lancamentos");
+    lista = [];
+    const { gravados: [a] } = await lancar(print);
+    lista = [o];
+    await sync();
+    assert.deepEqual([(await um(a.id)).antecipado.situacao, (await total()).soma], ["conferir", certo], onde);
+  }
+  for (const [onde, print, o] of [
+    ["outra loja, outro valor", compra(-1, "10:00", 30, "Cantina Sol"), oficial("o1", -1, "10:30", 45, { nome: "BANCA" })],
+    ["mesma loja, outra hora e outro valor", compra(-1, "10:00", 30, "Cantina Sol"), oficial("o1", -1, "19:00", 45, { nome: "CANTINA" })],
+    ["sem hora, outro valor", compra(-1, null, 30, "Cantina Sol"), oficial("o1", -1, "10:30", 45, { nome: "CANTINA" })],
+    ["outro cartão, outra hora", compra(-1, "10:00", 30, "Cantina Sol", { cartao_final: "2222" }), oficial("o1", -1, "19:00", 30, { nome: "CANTINA" })],
+  ] as [string, object, ReturnType<typeof oficial>][]) {
+    db.exec("DELETE FROM lancamentos");
+    lista = [];
+    const { gravados: [a] } = await lancar(print);
+    lista = [o];
+    await sync();
+    assert.equal((await um(a.id)).antecipado.situacao, "esperando", onde);
+  }
+});
+
+test("final do banco que não é um número (carteira digital) não impede de juntar", async () => {
+  const { gravados: [a] } = await lancar(compra(-1, "10:00", 30, "Banca", { cartao_final: "1111" }));
+  lista = [oficial("o1", -1, "10:00", 30, { final: "DIGITAL-BANCO" })];
+  await sync();
+  assert.deepEqual([(await um("o1")).juntou?.id, (await total()).soma], [a.id, 30]);
+});
+
+test("T3: print relido um pouco diferente não grava calado: diz com qual parece, e só grava com outra_compra", async () => {
+  await lancar(compra(-1, "10:00", 15, "Cantina Sol"), compra(-1, null, 22, "Mercadinho da Vila"), compra(-1, "12:00", 33.34, "Loja", { parcelas: 3 }));
+  const relidas = [compra(-1, "10:01", 15, "Cantina Sol"), compra(-1, null, 22, "Mercadinho"), compra(-1, "12:00", 33.33, "Loja", { parcelas: 3 })];
+  const antes = await total();
+  const r = (await chamar("POST", "/api/lancamentos/antecipados", { conta_id: CARTAO, compras: [...relidas, compra(-1, "18:00", 9, "Nova")] })).d;
+  assert.deepEqual([r.gravados.map((l: any) => l.descricao), r.ja_existiam, r.parecidas.map((p: any) => [p.compra.descricao, p.com.descricao])],
+    [["Nova"], [], [["Cantina Sol", "Cantina Sol"], ["Mercadinho", "Mercadinho da Vila"], ["Loja", "Loja"]]]);
+  assert.equal((await total()).soma, antes.soma + 9);
+  // pelo MCP, com a confirmação; repetir depois não grava outra vez
+  const pedido = { conta_id: CARTAO, compras: [{ data: dia(-1), hora: "10:01", descricao: "Cantina Sol", valor_da_parcela: 15 }] };
+  const sem = await usar("lancar_antecipados", pedido);
+  assert.deepEqual([sem.gravados.length, sem.parecidas[0].com.descricao, /outra_compra/.test(sem.falta)], [0, "Cantina Sol", true]);
+  const confirmada = { ...pedido, compras: [{ ...pedido.compras[0], outra_compra: true }] };
+  assert.equal((await usar("lancar_antecipados", confirmada)).gravados.length, 1);
+  assert.deepEqual([(await usar("lancar_antecipados", confirmada)).ja_existiam.length, (await total()).soma], [1, antes.soma + 24]);
+  // iguais de verdade: as duas no mesmo print, ou uma a mais num print que mostra as duas
+  const cafe = compra(-2, null, 5, "Café");
+  assert.equal((await lancar(cafe, cafe)).gravados.length, 2);
+  const mais = await lancar(cafe, cafe, cafe);
+  assert.deepEqual([mais.gravados.length, mais.ja_existiam.length], [1, 2]);
+  // a mesma compra de todo dia, com outra hora, não pergunta
+  assert.equal((await lancar(compra(-2, "10:00", 15, "Cantina Sol"), compra(-1, "15:00", 15, "Cantina Sol"))).gravados.length, 2);
+});
+
+test("T4: a oficial já juntada some do banco: vira dúvida e não soma sozinha; recriada com outro id, não", async () => {
+  const antiga = oficial("antiga", -40, "10:00", 1), resto = oficial("outra", -2, "18:00", 5);
+  const { gravados: [a] } = await lancar(compra(-2, "10:00", 80, "Loja Azul", { categoria_id: 3 }));
+  lista = [antiga, resto, oficial("o1", -2, "10:01", 80)];
+  await sync();
+  lista = [antiga, resto, oficial("o2", -2, "10:01", 80, { nome: "PAG*O1" })]; // recriada
+  await sync();
+  assert.deepEqual([(await um("o2")).juntou.id, (await total()).soma], [a.id, 85]);
+  lista = [antiga, resto];
+  for (let i = 0; i < 3; i++) { // e continua assim nas próximas
+    await sync();
+    const l = await um(a.id);
+    assert.deepEqual([l.antecipado.situacao, l.antecipado.sumiu, l.soma, (await total()).soma], ["conferir", true, false, 5]);
+  }
+  assert.equal((await pegar(`/api/resumo?mes=${meses.at(-1)}`)).antecipados.conferir, 1);
+  assert.equal((await usar("lancamentos", { antecipados: true })).itens[0].antecipado.sumiu_do_banco, true);
+  // uma parecida não a tira da dúvida; a mesma, de volta com outro id, junta sem perguntar
+  lista = [antiga, resto, oficial("p1", -2, "10:01", 88)];
+  await sync();
+  assert.deepEqual([(await um(a.id)).antecipado.sumiu, (await total()).soma], [true, 93]);
+  lista = [antiga, resto, oficial("o3", -2, "10:01", 80, { nome: "OUTRO NOME" })];
+  await sync();
+  assert.deepEqual([(await um("o3")).juntou.id, (await um("o3")).categoria_id, (await total()).soma], [a.id, 3, 85]);
+  // sumiu de novo, e o Paulo diz que vale: soma; se ela voltar, junta (não é "não é esta")
+  lista = [antiga, resto];
+  await sync();
+  await chamar("DELETE", `/api/lancamentos/antecipados/${a.id}/oficial`);
+  await sync();
+  assert.deepEqual([(await um(a.id)).antecipado.situacao, (await total()).soma], ["esperando", 85]);
+  lista = [antiga, resto, oficial("o3", -2, "10:01", 80, { nome: "OUTRO NOME" })];
+  await sync();
+  assert.deepEqual([(await um("o3")).juntou?.id, (await total()).soma], [a.id, 85]);
+  // cancelada mesmo: apagar
+  lista = [antiga, resto];
+  await sync();
+  await chamar("DELETE", `/api/lancamentos/antecipados/${a.id}?${new URLSearchParams({ descricao: "Loja Azul", valor: "-8000" })}`);
+  await sync();
+  assert.deepEqual([await um(a.id), (await total()).soma], [undefined, 5]);
+});
+
+test("T5: o MCP recusa campo que não conhece, em toda ferramenta", async () => {
+  const boa = { data: dia(-1), hora: "10:00", descricao: "Banca", valor_da_parcela: 10 };
+  for (const args of [{ conta_id: CARTAO, compras: [{ ...boa, parcela: 2 }] }, { conta_id: CARTAO, compras: [boa], simular: true }]) assert.match((await usar("lancar_antecipados", args)).erro, /parcela|simular/);
+  assert.equal((await lancs()).length, 0);
+  for (const { name, inputSchema } of (await cliente.listTools()).tools) {
+    assert.equal(inputSchema.additionalProperties, false, name);
+    assert.match((await usar(name, { campo_que_nao_existe: 1 })).erro ?? "", /campo_que_nao_existe/, name);
+    const abertos = JSON.stringify(inputSchema).match(/"type":"object"/g)!.length - JSON.stringify(inputSchema).match(/"additionalProperties":false/g)!.length;
+    assert.equal(abertos, 0, `${name}: objeto de dentro aceita qualquer campo`);
+  }
 });
 
 test("dúvida: valor diferente ou empate não junta em silêncio, não soma duas vezes, e o Paulo decide", async () => {

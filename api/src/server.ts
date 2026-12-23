@@ -386,7 +386,7 @@ const SELECT_LANC = `
          l.notas, l.tags, l.ignorado, l.mcc, l.fatura_mes, l.paga_conta_id, ct.item_id IS NULL AS manual, l.id LIKE 'resto-%' AS resto,
          COALESCE(an.cartao_final, json_extract(l.bruto, '$.creditCardMetadata.cardNumber')) AS cartao_final,
          CASE WHEN an.id IS NOT NULL THEN json_object('situacao', CASE WHEN an.oficial_id IS NULL THEN 'esperando' WHEN an.conferir THEN 'conferir' ELSE 'juntado' END,
-           'atrasado', json(CASE WHEN an.oficial_id IS NULL AND ${ATRASADO} THEN 'true' ELSE 'false' END),
+           'atrasado', json(CASE WHEN an.oficial_id IS NULL AND ${ATRASADO} THEN 'true' ELSE 'false' END), 'sumiu', json(CASE WHEN an.conferir = 2 THEN 'true' ELSE 'false' END),
            'oficial', CASE WHEN o.id IS NOT NULL THEN json_object('id', o.id, 'data', o.data, 'descricao', o.descricao, 'valor_centavos', o.valor_centavos) END) END AS antecipado,
          CASE WHEN ja.id IS NOT NULL THEN json_object('id', ja.id, 'descricao', ja.descricao, 'data', ja.data, 'valor_centavos', ja.valor_centavos) END AS juntou,
          CASE WHEN an.id IS NOT NULL THEN l.data || COALESCE(' ' || an.hora, '') END AS compra_antecipada,
@@ -638,34 +638,41 @@ const antecipadoAberto = (params: unknown) => {
   return l;
 };
 const antecipadosAbertos = (pessoa: string) => db.prepare(
-  `SELECT COUNT(*) FILTER (WHERE an.oficial_id IS NULL) AS esperando, COUNT(*) FILTER (WHERE an.conferir = 1) AS conferir,
+  `SELECT COUNT(*) FILTER (WHERE an.oficial_id IS NULL) AS esperando, COUNT(*) FILTER (WHERE an.conferir > 0) AS conferir,
      COUNT(*) FILTER (WHERE an.oficial_id IS NULL AND ${ATRASADO}) AS atrasados
    FROM antecipados an JOIN lancamentos l ON l.id = an.id JOIN contas ct ON ct.id = l.conta_id WHERE ct.pessoa = ? AND ct.oculta = 0`,
 ).get(pessoa) as unknown as AntecipadosAbertos;
 
-/** Várias de uma vez, tudo ou nada. A que já está lançada não se grava de novo (print repetido); a que o banco já mandou junta na hora. */
+/**
+ * Várias de uma vez; uma inválida derruba todas. A que já está lançada não se grava de novo (print repetido); a parecida com uma já lançada volta
+ * sem gravar, até vir com `outra_compra`; a que o banco já mandou junta na hora.
+ */
 app.post("/api/lancamentos/antecipados", async (req): Promise<AntecipadosLancados> => {
-  const { conta_id, compras } = z.object({ conta_id: uuid, compras: z.array(camposAntecipado).min(1).max(100) }).strict().parse(req.body);
+  const { conta_id, compras } = z.object({ conta_id: uuid, compras: z.array(camposAntecipado.extend({ outra_compra: z.boolean().default(false) }).strict()).min(1).max(100) }).strict().parse(req.body);
   const conta = ouNaoEncontrado(db.prepare("SELECT ct.tipo, cx.banco FROM contas ct LEFT JOIN conexoes cx ON cx.item_id = ct.item_id WHERE ct.id = ?").get(conta_id) as { tipo: string; banco: string | null } | undefined, "conta");
   if (conta.tipo !== "CREDIT" || !aceitaAntecipado(conta.banco)) throw erro400("esta conta não aceita lançamento antecipado: só cartão conectado de banco que demora a mandar as compras");
   for (const c of compras) conferirDataDoAntecipado(c.data);
   return transacao(() => {
     const existentes = db.prepare(
-      `SELECT l.id, l.data, an.hora, -l.valor_centavos AS valor, COALESCE(l.total_parcelas, 1) AS parcelas, an.cartao_final AS final, l.descricao_original AS nome
+      `SELECT l.id, l.data, an.hora, -l.valor_centavos AS valor, COALESCE(l.total_parcelas, 1) AS parcelas, an.cartao_final AS final, l.descricao_original AS nome, an.print
        FROM antecipados an JOIN lancamentos l ON l.id = an.id WHERE l.conta_id = ?`,
-    ).all(conta_id) as unknown as Omit<Compra, "classe">[];
-    const repetidas = jaLancadas(compras.map(compraAntecipada), existentes);
-    const novos = compras.filter((_, i) => !repetidas[i]).map((c) => {
+    ).all(conta_id) as unknown as (Omit<Compra, "classe"> & { print: string })[];
+    const { iguais, parecidas } = jaLancadas(compras.map(compraAntecipada), [...existentes.map((e) => ({ id: e.id, ...(JSON.parse(e.print) as ReturnType<typeof compraAntecipada>) })), ...existentes]);
+    const falta = (i: number) => parecidas[i] !== null && !compras[i].outra_compra;
+    const novos = compras.filter((_, i) => !iguais[i] && !falta(i)).map((c) => {
       const id = `antecipado-${crypto.randomUUID()}`, parcelada = c.parcelas > 1;
       db.prepare(
         `INSERT INTO lancamentos (id, conta_id, data, descricao_original, descricao, valor_centavos, tipo, status, categoria_id, categoria_manual, parcela, total_parcelas)
          VALUES (?, ?, ?, ?, ?, ?, 'DEBIT', 'POSTED', ?, ?, ?, ?)`,
       ).run(id, conta_id, c.data, c.descricao, c.descricao, -c.valor, c.categoria_id, c.categoria_id === null ? 0 : 1, parcelada ? 1 : null, parcelada ? c.parcelas : null);
-      db.prepare("INSERT INTO antecipados (id, hora, cartao_final) VALUES (?, ?, ?)").run(id, c.hora, c.cartao_final);
+      db.prepare("INSERT INTO antecipados (id, hora, cartao_final, print) VALUES (?, ?, ?, ?)").run(id, c.hora, c.cartao_final, JSON.stringify(compraAntecipada(c)));
       return id;
     });
     if (novos.length) (conciliar(conta_id), reaplicarRegras());
-    return { gravados: novos.map(lerLancamento), ja_existiam: repetidas.flatMap((id) => (id ? [lerLancamento(id)] : [])) };
+    return {
+      gravados: novos.map(lerLancamento), ja_existiam: iguais.flatMap((id) => (id ? [lerLancamento(id)] : [])),
+      parecidas: compras.flatMap(({ outra_compra: _, ...compra }, i) => (falta(i) ? [{ compra, com: lerLancamento(parecidas[i]!) }] : [])),
+    };
   });
 });
 app.get("/api/lancamentos/antecipados/:id", async (req): Promise<Lancamento> => antecipadoAberto(req.params));

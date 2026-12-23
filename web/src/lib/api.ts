@@ -129,7 +129,7 @@ export const api = {
   apagarLancManual: (l: Pick<Lancamento, "id" | "descricao" | "valor_centavos">) =>
     req<Ok>("DELETE", `/api/lancamentos/manuais/${encodeURIComponent(l.id)}${qs({ descricao: l.descricao, valor: l.valor_centavos })}`),
 
-  lancarAntecipados: (conta_id: string, compras: EdicaoAntecipado[]) => req<AntecipadosLancados>("POST", "/api/lancamentos/antecipados", { conta_id, compras }),
+  lancarAntecipados: (conta_id: string, compras: (EdicaoAntecipado & { outra_compra?: boolean })[]) => req<AntecipadosLancados>("POST", "/api/lancamentos/antecipados", { conta_id, compras }),
   editarAntecipado: (id: string, d: EdicaoAntecipado) => req<Lancamento>("PATCH", `/api/lancamentos/antecipados/${encodeURIComponent(id)}`, d),
   apagarAntecipado: (l: Pick<Lancamento, "id" | "descricao" | "valor_centavos">) =>
     req<Ok>("DELETE", `/api/lancamentos/antecipados/${encodeURIComponent(l.id)}${qs({ descricao: l.descricao, valor: l.valor_centavos })}`),

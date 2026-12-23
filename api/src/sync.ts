@@ -210,7 +210,7 @@ function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos:
   const sumidos = db.prepare(
     `SELECT id, data, descricao, descricao_original, valor_centavos, parcela, total_parcelas, ${DIA_DA_COMPRA} AS compra, categoria_id, categoria_manual, paga_conta_id, notas, tags, ignorado, atualizado_em,
        COALESCE(descricao,'') NOT IN (COALESCE(descricao_original,''), COALESCE(json_extract(bruto,'$.description'),'')) AS descricao_editada,
-       EXISTS (SELECT 1 FROM antecipados WHERE oficial_id = lancamentos.id AND conferir = 0) AS tem_antecipado,
+       EXISTS (SELECT 1 FROM antecipados WHERE oficial_id = lancamentos.id AND conferir <> 1) AS tem_antecipado,
        EXISTS (SELECT 1 FROM antecipados_separados WHERE oficial_id = lancamentos.id) AS separado
      FROM lancamentos
      WHERE conta_id = ? AND data > ? AND bruto IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?))`,
@@ -238,11 +238,11 @@ function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos:
         continue;
       }
       livres.delete(par.id);
-      trocarOficial(s.id, par.id);
       db.prepare("UPDATE lancamentos SET notas = ?, tags = ?, ignorado = ? WHERE id = ?").run(s.notas, s.tags, s.ignorado, par.id);
       if (s.categoria_manual)
         db.prepare("UPDATE lancamentos SET categoria_id = ?, categoria_manual = 1, regra_id = NULL, paga_conta_id = ? WHERE id = ?").run(s.categoria_id, s.paga_conta_id, par.id);
       if (s.descricao_editada) db.prepare("UPDATE lancamentos SET descricao = ? WHERE id = ?").run(s.descricao, par.id);
+      trocarOficial(s.id, par.id); // por último: pode passar a edição do antecipado para a nova
     }
     db.prepare("DELETE FROM lancamentos WHERE id = ?").run(s.id);
   }

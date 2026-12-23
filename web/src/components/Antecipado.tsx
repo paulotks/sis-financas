@@ -39,7 +39,13 @@ export function AcoesAntecipado({ l, editando, onEditar, onAviso }: { l: Lancame
     <>
       <span className="selo" title="Lançado antes de o banco mandar. Quando a compra chegar, ela toma o lugar desta.">antecipado</span>
       {a.atrasado && <span className="alerta">⚠ mais de 15 dias e o banco não mandou: confira. Continua somando.</span>}
-      {a.situacao === "conferir" && a.oficial && (
+      {a.sumiu && a.oficial && (
+        <>
+          <span className="alerta">⚠ não soma até você decidir: o banco tirou {a.oficial.descricao}, a compra que tinha juntado com esta. Se foi cancelada, apague.</span>
+          {botao("Continua valendo", "Certo: voltou a somar.", () => api.separarAntecipado(l.id))}
+        </>
+      )}
+      {a.situacao === "conferir" && !a.sumiu && a.oficial && (
         <>
           <span className="alerta">⚠ não soma até você conferir: é a compra {a.oficial.descricao}, {dinheiro(a.oficial.valor_centavos)}, de {dataCurta(a.oficial.data)}?</span>
           {botao("É esta", "Juntei: vale a do banco.", () => api.juntarAntecipado(l.id, a.oficial!.id))}
@@ -92,24 +98,26 @@ export function FormAntecipado({ l, cartoes, categorias, onPronto }: { l?: Lanca
   const parcelasOk = Number.isInteger(n) && n >= 1 && n <= 48, finalOk = !final || /^\d{4}$/.test(final);
   const pronto = !!contaId && !!data && centavos > 0 && !!descricao.trim() && parcelasOk && finalOk;
   const salvar = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (outra_compra: boolean) => {
       const d: EdicaoAntecipado = { data, hora: hora || null, valor: centavos, parcelas: n, cartao_final: final || null, categoria_id: categoria };
       if (l) {
         // a descrição só vai se mudou: a editada na lista é a que a compra do banco herda
         const r = await api.editarAntecipado(l.id, descricao.trim() === l.descricao ? d : { ...d, descricao: descricao.trim() });
         return r.antecipado?.situacao === "juntado" ? "Salvo, e já juntei com a compra do banco." : "Lançamento salvo.";
       }
-      const { gravados: [novo] } = await api.lancarAntecipados(contaId, [{ ...d, descricao: descricao.trim() }]);
+      const { gravados: [novo], parecidas } = await api.lancarAntecipados(contaId, [{ ...d, descricao: descricao.trim(), outra_compra }]);
+      if (parecidas[0]) return parecidas[0].com;
       if (!novo) return "Esta compra já estava lançada: não repeti.";
       return novo.antecipado?.situacao === "juntado" ? "O banco já tinha mandado esta compra: juntei com ela." : "Lançado. Quando o banco mandar, a compra dele toma o lugar.";
     },
     onSuccess: (texto) => {
+      if (typeof texto !== "string") return; // parecida com uma já lançada: a pergunta fica no formulário
       if (!l) (setHora(""), setDescricao(""), setValor(""), setParcelas("1"), setCategoria(null));
       onPronto(texto);
     },
   });
   return (
-    <form className="painel nova-conta" onSubmit={(e) => (e.preventDefault(), pronto && salvar.mutate())}>
+    <form className="painel nova-conta" onSubmit={(e) => (e.preventDefault(), pronto && salvar.mutate(false))} onChange={() => salvar.data && salvar.reset()}>
       <div className="linha-form">
         {!l && (
           <select className="campo" name="antecipado-conta" aria-label="Cartão" value={contaId} onChange={(e) => setContaId(e.target.value)}>
@@ -128,6 +136,12 @@ export function FormAntecipado({ l, cartoes, categorias, onPronto }: { l?: Lanca
         <SelectCategoria categorias={categorias} valor={categoria} vazio="Categoria pelas regras" onChange={setCategoria} />
         <button className="botao" disabled={!pronto || salvar.isPending}>{l ? "Salvar" : "Lançar"}</button>
       </div>
+      {salvar.data && typeof salvar.data !== "string" && (
+        <div className="aviso" role="alert">
+          Não lancei: parece a que já está lançada, {salvar.data.descricao}, {dinheiro(salvar.data.valor_centavos)}, de {dataCurta(salvar.data.data)}{salvar.data.compra_em?.slice(10)}.{" "}
+          <button type="button" className="link" disabled={salvar.isPending} onClick={() => salvar.mutate(true)}>É outra compra: lançar</button>
+        </div>
+      )}
       {salvar.error && <div className="aviso erro" role="alert">{salvar.error.message}</div>}
       <p className="mudo pequeno">Compra que o banco ainda não mandou. No mês pesa uma parcela. Com a hora, juntar com a do banco fica mais certo.</p>
     </form>

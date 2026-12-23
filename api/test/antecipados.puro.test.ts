@@ -25,7 +25,7 @@ test("casar: hora a até 5 minutos, também na virada do dia; valor, parcelas e 
   assert.deepEqual(casar([c("a", 1, "23:59", 1000)], [c("o", 2, "00:01", 1000)]), { a: "o" });
   assert.deepEqual(casar([c("a", 1, "10:00", 1000)], [c("o", 1, "10:05", 1000)]), { a: "o" });
   assert.deepEqual(casar([c("a", 1, "10:00", 1000)], [c("o", 1, "10:06", 1000)]), { a: "o?" });
-  assert.deepEqual(casar([c("a", 1, "10:00", 1000, { final: "1111" })], [c("o", 1, "10:00", 1000, { final: "2222" })]), {});
+  assert.deepEqual(casar([c("a", 1, "10:00", 1000, { final: "1111" })], [c("o", 1, "10:00", 1000, { final: "2222" })]), { a: "o?" });
   assert.deepEqual(casar([c("a", 1, "10:00", 3333, { parcelas: 3 })], [c("o", 1, "10:00", 3334, { parcelas: 3 })]), { a: "o" });
   assert.deepEqual(casar([c("a", 1, "10:00", 1000)], [c("o", 1, "10:00", 1001)]), { a: "o?" }); // à vista não tem folga: valor diferente se confere
   assert.deepEqual(casar([c("a", 1, "10:00", 1000)], [c("o", 1, "10:00", 1000, { parcelas: 2 })]), { a: "o?" });
@@ -57,7 +57,7 @@ test("casar: um para um; iguais no mesmo dia não vão para a mesma oficial, e o
 });
 
 test("repetir o print: a mesma hora basta, sem hora vale o nome, e a segunda igual é outra compra", () => {
-  const ja = (novas: Compra[], existentes: Compra[]) => jaLancadas(novas, existentes);
+  const ja = (novas: Compra[], existentes: Compra[]) => jaLancadas(novas, existentes).iguais;
   const a = c("a", 1, "10:00", 1500, { nome: "Café Sol" });
   assert.deepEqual(ja([{ ...a, nome: "CAFE" }, { ...a, hora: "15:00" }], [a]), ["a", null]);
   assert.deepEqual(ja([{ ...a, hora: null, nome: "CAFÉ SOL" }, { ...a, hora: null, nome: "Outra" }], [a]), ["a", null]);
@@ -119,11 +119,12 @@ test("sorteio: nunca conta a mesma compra duas vezes; com tudo lançado, o total
     return de + Math.floor((semente / 2147483648) * (ate - de + 1));
   };
   const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  const conta = { dias: 0, firmes: 0, duvidas: 0, trocados: 0, completos: 0, aMenos: 0 };
+  const conta = { editados: 0, repetidos: 0, dias: 0, firmes: 0, duvidas: 0, trocados: 0, completos: 0, aMenos: 0 };
   for (let n = 0; n < N; n++) {
     const modo = n % 3 === 0 ? "tudo" : n % 3 === 1 ? "parte" : n % 6 === 2 ? "nada" : "parte", comHora = sorteio(0, 3) > 0, foraDeOrdem = n % 4 === 1, pagamentos = n % 5 === 0;
     const mudou = Array<number>(15).fill(0);
-    const compras: { o: Compra; a: Compra | null; total: number; leitura: number; chega: number; lancada: number }[] = [];
+    const compras: { o: Compra; a: Compra | null; total: number; leitura: number; chega: number; lancada: number; print: Compra | null; edita: number }[] = [];
+    const certos = new Map<string, Compra | null>();
     let chega = 0;
     for (let d = 1; d <= 12; d++) {
       chega = foraDeOrdem ? d + sorteio(0, 6) : Math.max(chega, d + sorteio(0, 6));
@@ -139,7 +140,11 @@ test("sorteio: nunca conta a mesma compra duas vezes; com tudo lançado, o total
         const lanca = modo === "tudo" || (modo === "parte" && sorteio(0, 1) === 1);
         // o print arredonda o minuto; da parcelada pode mostrar a 1ª ou as outras
         const a = lanca ? c(`a${id}`, d, comHora ? hhmm(Math.max(0, m - sorteio(0, 1))) : null, sorteio(0, 1) ? primeira : demais, { parcelas, nome: loja }) : null;
-        compras.push({ o, a, total, leitura, chega, lancada: d + (modo === "tudo" ? 0 : sorteio(0, 3)) });
+        // um em quatro foi lido errado (loja, valor ou dia) e o Paulo corrige de 0 a 4 dias depois; `a` é sempre como está hoje
+        const lancada = d + (modo === "tudo" ? 0 : sorteio(0, 3)), qual = sorteio(0, 11), nomeErrado = "nome trocado";
+        const print = !a ? null : qual === 0 ? { ...a, nome: nomeErrado } : qual === 1 ? { ...a, valor: Math.round(a.valor * 1.04) } : qual === 2 && d > 1 ? { ...a, data: maio(d - 1) } : a;
+        compras.push({ o, a: print, total, leitura, chega, lancada, print, edita: print === a ? 0 : lancada + sorteio(0, 4) });
+        certos.set(`a${id}`, a);
         if (leitura <= 14) mudou[leitura] += total;
       }
       if (pagamentos && sorteio(1, 5) === 1) mudou[d] -= sorteio(500, 200000);
@@ -148,7 +153,12 @@ test("sorteio: nunca conta a mesma compra duas vezes; com tudo lançado, o total
     const leituras = mudou.slice(1).map((m, i) => ({ data: maio(i + 1), saldo: Math.round((nivel += m) / 100) * 100 }));
     const firmes = new Map<string, string>(); // na base o par firme fica; a dúvida se refaz
     for (let d = 2; d <= 14; d++) {
+      for (const x of compras) if (x.edita === d || (d === 2 && x.edita && x.edita < 2)) if (!firmes.has(x.a!.id)) (x.a = certos.get(x.a!.id)!, conta.editados++);
       const vieram = compras.filter((x) => x.chega <= d), lancadas = compras.filter((x) => x.a && x.lancada <= d && Number(x.a.data.slice(8)) <= d);
+      // o print repetido, como veio: cada compra já lançada se reconhece, editada, juntada ou esperando, e nada se grava
+      const guardadas = [...lancadas.map((x) => x.print!), ...lancadas.map((x) => x.a!)], repetido = jaLancadas(lancadas.map((x) => x.print!), guardadas).iguais;
+      assert.ok(repetido.every((id) => id !== null) && new Set(repetido).size === lancadas.length, `print repetido, sequência ${n}, dia ${d}`);
+      conta.repetidos += repetido.length;
       const usadas = new Set(firmes.values());
       const pares = casarAntecipados(lancadas.flatMap((x) => (firmes.has(x.a!.id) ? [] : [x.a!])), vieram.map((x) => x.o).filter((o) => !usadas.has(o.id)));
       for (const p of pares) if (!p.duvida) firmes.set(p.antecipado, p.oficial);
@@ -162,8 +172,11 @@ test("sorteio: nunca conta a mesma compra duas vezes; com tudo lançado, o total
       const sabidas = new Set([...vieram, ...lancadas]);
       const real = [...sabidas].reduce((s, x) => s + x.o.valor, 0) + compras.filter((x) => !sabidas.has(x) && x.leitura > 1 && x.leitura <= d).reduce((s, x) => s + x.total, 0);
       const onde = `sequência ${n} (${modo}), dia ${d}: ${soma} contra ${real}`;
-      assert.ok(soma <= real + 100 * aumentos.length, onde);
-      if (modo === "tudo") {
+      // o lido errado que ainda espera o banco e a correção: o valor errado soma, e o dia errado pode não achar o aumento. Se a do banco já chegou, não há folga
+      const errados = esperam.filter((x) => x.a !== certos.get(x.a!.id) && !vieram.includes(x));
+      const folga = errados.reduce((s, x) => s + Math.max(0, x.a!.valor - x.o.valor) + (x.a!.data !== x.o.data ? x.total : x.a!.valor * x.a!.parcelas - x.total + 100), 0);
+      assert.ok(soma <= real + 100 * aumentos.length + folga, onde);
+      if (modo === "tudo" && !lancadas.some((x) => x.a !== certos.get(x.a!.id))) {
         // centavos: o print pode ter mostrado o valor das outras parcelas; à parte, nada muda
         const centavos = lancadas.reduce((s, x) => s + Math.abs(x.o.valor - x.a!.valor), 0);
         assert.ok(aumentos.length === 0 && Math.abs(soma - real) <= centavos, `tudo lançado, ${onde}`);

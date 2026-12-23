@@ -349,7 +349,8 @@ export const MIGRACOES: string[] = [
     hora       TEXT,                                                       -- HH:MM em Brasília; nulo = não informada
     cartao_final TEXT,
     oficial_id TEXT UNIQUE REFERENCES lancamentos(id) ON DELETE SET NULL,  -- a que o banco mandou; nulo = esperando
-    conferir   INTEGER NOT NULL DEFAULT 0 CHECK (conferir IN (0, 1)),      -- 1 = o par é só palpite: refeito a cada sincronização
+    conferir   INTEGER NOT NULL DEFAULT 0 CHECK (conferir IN (0, 1, 2)),   -- 1 = o par é só palpite: refeito a cada sincronização; 2 = a oficial sumiu do banco
+    print      TEXT NOT NULL CHECK (json_valid(print)),                    -- como veio ao lançar; a edição não toca: é o que reconhece o print repetido
     herdou     TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(herdou))       -- campos que a oficial recebeu, para separar devolver
   );
   CREATE TABLE antecipados_separados (                                     -- "não é esta": o par não volta a se formar

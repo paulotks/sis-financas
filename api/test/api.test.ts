@@ -2218,7 +2218,7 @@ test("metas: o progresso é o saldo da posição ligada, uma meta por posição,
   assert.deepEqual((({ nome, por_mes }) => [nome, por_mes])(await usar("definir_meta", { id: nova.id, nome: "Outro nome" })), ["Outro nome", 12.34]);
   assert.equal((await usar("definir_meta", { id: nova.id, por_mes: 5, mes: m(1) })).por_mes, 5);
   assert.deepEqual([(await usar("metas")).por_mes_no_total, (await usar("metas", { mes: m(1) })).por_mes_no_total], [12.34, 5]);
-  assert.match((await usar("definir_meta", { id: nova.id, encerrada: true, medida: em("bem", casa) })).erro, /Nada para mudar/);
+  assert.match((await usar("definir_meta", { id: nova.id, encerrada: true, medida: em("bem", casa) })).erro, /encerrada.*medida/s);
   assert.match((await usar("definir_meta", { nome: "x", tipo: "juntar" })).erro, /falta o alvo/);
   assert.match((await usar("definir_meta", { id: 9999, nome: "x" })).erro, /404/);
   await cliente.close();
