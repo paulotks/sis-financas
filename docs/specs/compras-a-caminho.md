@@ -45,8 +45,10 @@ Não entra em lançamentos, categorias, recorrentes, faturas nem patrimônio. Sa
 - **Véspera:** a leitura é no fim da tarde, então parte do aumento é do próprio dia dela. Dentro do mês só muda o dia. Na virada, a compra feita no dia
   1º antes da leitura conta no mês anterior até chegar, e aí muda de mês.
 - Compra cancelada antes de chegar conta até o prazo, ou até o "não é compra".
-- Pagamento ou estorno no mesmo intervalo de compras maiores que ele: o limite só mostra a diferença, e a estimativa fica menor pelo valor dele até as
-  compras chegarem.
+- Pagamento ou estorno no mesmo intervalo de compras que passam da metade dele: a queda some ou fica pequena demais para se saber de quem é, e a
+  estimativa fica menor até as compras chegarem.
+- Aumento pequeno de que nada chegou (tarifa, ajuste) conta até o prazo de 10 dias: não dá para separar de um dia fora de ordem.
+- Assinatura comprada junto com outra compra no mesmo intervalo: o valor não bate, e ela segue prevista até chegar.
 - Pagamento parcial, ou de fatura sem total, só explica a queda quando a perna do cartão chega.
 - Aumento grande sem resposta: quando o que falta chegar cai a R$ 500 ou menos, passa a somar sem perguntar.
 - Operação de crédito do banco (adiar uma compra) mexe no limite sem compra: por alguns dias a estimativa erra.

@@ -86,7 +86,7 @@ function Aumento({ a, conta_id }: { a: AumentoDoLimite; conta_id: string }) {
             <button className="botao secundario" disabled={!completas || !cabe || responder.isPending}>Salvar</button>
           </div>
           {completas && (cabe
-            ? <small className="mudo">{resto > 100 ? `Os outros ${dinheiro(resto)} contam à vista.` : "Não sobra nada à vista."}</small>
+            ? <small className="mudo">{resto > 100 ? `Os outros ${dinheiro(resto)} são à vista.` : "Não sobra nada à vista."}</small>
             : <small className="alerta">Passa do aumento de {dinheiro(a.aumento)}.</small>)}
         </form>
       )}
