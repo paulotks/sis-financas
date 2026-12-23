@@ -337,7 +337,7 @@ export const MIGRACOES: string[] = [
   CREATE TABLE respostas_aumento (
     conta_id       TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
     data           TEXT NOT NULL,                  -- dia da leitura que trouxe o aumento
-    aumento_centavos INTEGER NOT NULL,             -- o aumento respondido: se ele mudar, a resposta não vale
+    aumento_centavos INTEGER NOT NULL,             -- o aumento respondido: se ele mudar, a lista não vale mais (o "não é compra" vale)
     parceladas     TEXT CHECK (json_valid(parceladas)), -- [{valor, parcelas}], centavos por parcela; o resto é à vista ([] = tudo). NULL = não é compra
     PRIMARY KEY (conta_id, data)
   );

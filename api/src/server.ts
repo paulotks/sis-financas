@@ -752,7 +752,7 @@ app.put("/api/a-caminho", async (req): Promise<AumentoDoLimite> => {
     pelo_mcp: z.boolean().default(false),
   }).parse(req.body);
   const ler = () => comprasACaminhoDosCartoes(diaDeHoje()).find((c) => c.conta_id === d.conta_id)?.aumentos?.find((a) => a.data === d.data);
-  const antes = ouNaoEncontrado(ler(), "aumento do limite à espera da compra"), { aumento, resposta } = antes;
+  const { aumento, resposta } = ouNaoEncontrado(ler(), "aumento do limite à espera da compra");
   if (d.pelo_mcp && (!d.compra || resposta?.compra === false)) throw conflito('"não é compra" e desfazer são decisões do Paulo, na tela Resumo');
   if (d.compra !== true && d.parceladas.length) throw erro400("parceladas só valem quando é compra");
   if (totalDasParceladas(d.parceladas) > aumento + RUIDO) throw erro400("as parceladas (valor da parcela × parcelas) somam mais que o aumento do limite");
@@ -762,7 +762,7 @@ app.put("/api/a-caminho", async (req): Promise<AumentoDoLimite> => {
       `INSERT INTO respostas_aumento (conta_id, data, aumento_centavos, parceladas) VALUES (?,?,?,?)
        ON CONFLICT (conta_id, data) DO UPDATE SET aumento_centavos = excluded.aumento_centavos, parceladas = excluded.parceladas`,
     ).run(d.conta_id, d.data, aumento, d.compra ? JSON.stringify(d.parceladas) : null);
-  return ler() ?? { ...antes, valor: 0, soma: 0, espera: false }; // com a resposta, uma compra que já chegou explicou tudo
+  return ouNaoEncontrado(ler(), "aumento do limite à espera da compra");
 });
 
 // ---------------- ritmo: a renda aguenta o mês? (só PF) ----------------

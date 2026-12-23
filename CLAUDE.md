@@ -112,7 +112,9 @@ web/src/
 - **Compras a caminho** (`a-caminho.ts`, spec em `docs/specs/compras-a-caminho.md`): só no banco com a peça `comprasACaminho`. Parte do **aumento** entre fotos de
   `saldos_diarios`, nunca do nível do limite (traz resíduo antigo). Soma no gasto do mês da véspera em todo total (`totaisDoMes` e `totaisPorMes`), sem ser
   lançamento nem ter categoria; na projeção entra uma vez, fora do ritmo. O mesmo dinheiro sai de `nao_apareceu`. Acima de R$ 500 só soma com resposta
-  (`respostas_aumento`: a lista das parceladas, o resto à vista; "não é compra" e desfazer, só na tela). Crédito só explica **queda** do limite: pagamento nunca vira compra.
+  (`respostas_aumento`: a lista das parceladas, o resto à vista; "não é compra" e desfazer, só na tela). As compras chegam
+  por dia inteiro e em ordem: só contam os aumentos lidos **depois da última compra que chegou**, e do primeiro deles saem as que já chegaram desde a leitura
+  anterior. Queda vale zero e crédito **não entra** na conta: na dúvida, soma a menos. Não tente casar compra com aumento nem usar a hora dela (não prevê a leitura).
   `aumentos` nulo = não dá para saber, nunca zero.
 - **Contas do mês** (`compromissos.ts`, spec em `docs/specs/lote-7.md`): só PF, sem conta oculta, lente de caixa (pelo vencimento, no
   mês em que o dinheiro sai), **nunca soma** em Resumo, Orçamento, alarme, Análises, metas ou patrimônio, e não muda categoria nem lançamento

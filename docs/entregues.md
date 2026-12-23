@@ -13,7 +13,7 @@ Spec: [compras-a-caminho](specs/compras-a-caminho.md). Migração 19 (tabela `re
   no Resumo, com selo de estimativa e sem categoria; o mesmo total em alarme, Orçamento, Análises e MCP.
 - Aumento acima de R$ 500 espera a resposta na tela (tudo à vista, a lista das parceladas com o resto à vista, ou
   não é compra). De cada parcelada só uma parcela pesa no mês, e cada compra que chega tira só a dela. O MCP não diz nem desfaz "não é compra".
-- Pagamento só explica queda do limite: nunca vira compra.
+- Só contam os aumentos lidos depois da última compra que chegou. Pagamento e estorno não entram na conta: só podem deixar a estimativa menor.
 - A hora da compra no Cartão A aparecia 3 horas antes (o banco marca a hora de Brasília como UTC): peça `horaLocal`. Só exibição e previsão de parcelas.
 - O aviso do item 69 não repete esse dinheiro. Os outros bancos não mudam.
 - Conferido na cópia, dia a dia. De fora: ver "O que fica de fora" na spec.
