@@ -31,6 +31,10 @@ export function diasDoMes(mes: string) {
   return new Date(Date.UTC(a, m, 0)).getUTCDate();
 }
 
+/** O dia de `data` noutro mês (31 vira o último dia dele). */
+export const diaEm = (mes: string, data: string) => `${mes}-${String(Math.min(Number(data.slice(8, 10)), diasDoMes(mes))).padStart(2, "0")}`;
+export const mesesEntre = (de: string, ate: string) => (Number(ate.slice(0, 4)) - Number(de.slice(0, 4))) * 12 + Number(ate.slice(5, 7)) - Number(de.slice(5, 7));
+
 /** Os até `n` meses fechados antes de `mes`, do mais antigo ao mais novo, sem passar de `inicio`. */
 export const fechadosAntes = (totais: TotalMes[], mes: string, n: number, inicio: string | null) =>
   inicio === null ? [] : totais.filter((t) => t.mes < mes && t.mes >= inicio && t.mes >= somarMes(mes, -n));

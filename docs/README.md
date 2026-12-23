@@ -5,7 +5,7 @@ Comece por aqui. Como mexer nestes arquivos (abrir, especificar, entregar um ite
 ## Onde estamos
 
 - **Em andamento:** nada.
-- **Parado esperando um fato:** 12, 65 e 66 esperam a próxima virada de fatura.
+- **Parado esperando um fato:** 12, 65 e 66 esperam a próxima virada de fatura; 93, a 12ª parcela de uma compra em 12x (até outubro de 2027).
 - **Próximo:** escolher entre os que precisam de spec ([backlog](backlog.md), grupo 2).
 
 ## Arquivos
@@ -35,7 +35,7 @@ Comece por aqui. Como mexer nestes arquivos (abrir, especificar, entregar um ite
 | [compras-a-caminho](specs/compras-a-caminho.md): o que o limite do cartão já conta | 90 | entregue |
 | [antecipados](specs/antecipados.md): a compra lançada antes de o banco mandar | 92 | entregue |
 
-Itens entregues sem spec (o que se sabe ficou na própria linha, em [entregues](entregues.md)): 16, 18, 19, 41 a 62, 72 a 78, 82.
+Itens entregues sem spec (o que se sabe ficou na própria linha, em [entregues](entregues.md)): 16, 18, 19, 41 a 62, 72 a 78, 82, 91.
 
 ## Termos
 

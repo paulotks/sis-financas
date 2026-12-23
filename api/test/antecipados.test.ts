@@ -211,6 +211,73 @@ test("o banco manda as N parcelas juntas: só a 1ª é candidata; as outras não
   assert.equal((await lancar(compra(-1, null, 33.33, "Loja", { parcelas: 3 }))).ja_existiam.length, 1);
 });
 
+/** Uma compra em N vezes como este banco manda: as N juntas, a confirmar, com a data da compra; só a 1ª com a hora e a descrição inteira. */
+const emParcelas = (id: string, n: number, hora: string, primeira: number, demais: number, de: number) => Array.from({ length: de }, (_, i) => {
+  const p = oficial(`${id}-${i + 1}`, n, i ? null : hora, i ? demais : primeira, { de, parcela: i + 1, nome: i ? "LOJA FICTICIA" : `LOJA FICTICIA PARC01/${de}` });
+  return { ...p, category: i ? "Groceries" : "Shopping", creditCardMetadata: { ...p.creditCardMetadata, billForecastDate: maisMeses(dia(n), i + 1).slice(0, 7) } };
+});
+const maisMeses = (data: string, n: number) => {
+  const [a, m, d] = data.split("-").map(Number), ultimo = new Date(Date.UTC(a, m + n, 0)).getUTCDate();
+  return new Date(Date.UTC(a, m - 1 + n, Math.min(d, ultimo))).toISOString().slice(0, 10);
+};
+const parcelas = async (id: string) => (await lancs("limite=500")).filter((l) => l.id.startsWith(`${id}-`)).sort((x, y) => x.parcela - y.parcela);
+
+test("as N parcelas chegam juntas: a 1ª casa, as outras vão cada uma para o mês dela, e o mês da compra não muda", async () => {
+  const { gravados: [a] } = await lancar(compra(-1, "22:58", 50.01, "Loja Fictícia", { parcelas: 12, categoria_id: 3 }));
+  foto(-1, 1600);
+  saldo = 1600;
+  await sync(); // o limite sobe pela compra inteira, já explicada
+  assert.deepEqual(await total(), { soma: 50.01, caminho: 0 });
+  const doBanco = emParcelas("p", -1, "22:59", 50.01, 49.99, 12);
+  for (const chegaram of [doBanco.slice(1), doBanco]) { // a 1ª pode ficar para trás
+    lista = chegaram;
+    await sync();
+    assert.deepEqual(await total(), { soma: 50.01, caminho: 0 }, `${chegaram.length} parcelas`);
+    assert.equal((await pegar(`/api/resumo?mes=${meses.at(-1)}`)).antecipados.conferir, 0);
+  }
+  const p = await parcelas("p");
+  assert.deepEqual(p.map((l) => l.data), p.map((_, i) => maisMeses(dia(-1), i)));
+  assert.deepEqual(p.map((l) => l.juntou?.id ?? null), [a.id, ...Array(11).fill(null)]);
+  assert.equal(await um(a.id), undefined);
+  for (const l of p.slice(1)) assert.equal((await pegar(`/api/resumo?mes=${l.data.slice(0, 7)}`)).saidas, 4999, l.data); // uma por mês, sem dobrar com a prevista
+});
+
+test("a categoria editada à mão no antecipado vai para a 1ª, e as parcelas 2 a N acompanham: ao juntar, recriar, separar e juntar na tela", async () => {
+  const { gravados: [a] } = await lancar(compra(-1, "22:58", 40, "Loja Fictícia", { parcelas: 4 }));
+  await chamar("PATCH", `/api/lancamentos/${a.id}`, { categoria_id: 3 });
+  const antiga = oficial("antiga", -40, "10:00", 1);
+  const categorias = async (id: string) => (await parcelas(id)).map((l) => [l.categoria_id, l.categoria_manual]);
+  const seguem = (c: number | null) => [[c, true], [c, false], [c, false], [c, false]];
+  lista = [antiga, ...emParcelas("p", -1, "22:59", 40, 40, 4)];
+  await sync();
+  assert.deepEqual(await categorias("p"), seguem(3));
+  lista = [antiga, ...emParcelas("n", -1, "22:59", 40, 40, 4)]; // a Pluggy recria as quatro com outro id
+  await sync();
+  assert.deepEqual([await categorias("n"), (await parcelas("n"))[0].juntou.id, (await parcelas("p")).length], [seguem(3), a.id, 0]);
+  await chamar("PATCH", "/api/lancamentos/n-1", { categoria_id: 5 }); // mudar depois, na do banco
+  assert.deepEqual(await categorias("n"), seguem(5));
+  await chamar("PATCH", "/api/lancamentos/n-1", { categoria_id: 3 });
+
+  await chamar("DELETE", `/api/lancamentos/antecipados/${a.id}/oficial`); // separar devolve o que era do banco às quatro
+  const doBanco = await categorias("n");
+  assert.ok(doBanco.every(([c, manual]) => c === doBanco[0][0] && c !== 3 && !manual), JSON.stringify(doBanco));
+  await sync();
+  assert.deepEqual(await categorias("n"), doBanco);
+  await chamar("PUT", `/api/lancamentos/antecipados/${a.id}/oficial`, { oficial_id: "n-1" });
+  assert.deepEqual(await categorias("n"), seguem(3));
+  await sync();
+  assert.deepEqual([await categorias("n"), (await total()).soma], [seguem(3), 40]);
+});
+
+test("apagar um antecipado que ocupava a compra em dúvida: ela junta com o outro na hora, com a categoria nas parcelas", async () => {
+  lista = emParcelas("p", -1, "20:00", 40, 40, 3);
+  await sync();
+  const { gravados: [a, b] } = await lancar(compra(-1, null, 40, "Cantina Sol", { parcelas: 3, categoria_id: 3 }), compra(-1, null, 40, "Banca Mar", { parcelas: 3, categoria_id: 3 }));
+  const juntos = [await um(a.id), await um(b.id)].filter(Boolean);
+  for (const l of juntos.slice(0, 1)) await chamar("DELETE", `/api/lancamentos/antecipados/${l.id}?${new URLSearchParams({ descricao: l.descricao, valor: String(l.valor_centavos) })}`);
+  assert.deepEqual([(await parcelas("p")).map((l) => l.categoria_id), !!(await parcelas("p"))[0].juntou], [[3, 3, 3], true]);
+});
+
 test("dúvida: valor diferente ou empate não junta em silêncio, não soma duas vezes, e o Paulo decide", async () => {
   const { gravados: [a] } = await lancar(compra(-1, "20:00", 100, "Cantina"));
   lista = [oficial("o1", -1, "20:01", 110)];

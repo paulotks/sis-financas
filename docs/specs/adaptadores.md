@@ -24,6 +24,9 @@ precisa. Banco sem peculiaridade não tem entrada no mapa, e isso é o adaptador
 | `horaLocal` (item 90) | a hora da compra já vem em Brasília, marcada como UTC: não se tiram as 3 horas | o banco do Cartão A |
 | `semHora` (item 92) | o horário fixo que o banco manda quando não sabe a hora: vira só a data | o banco do Cartão A |
 | `antecipados` (item 92) | aceita lançar a compra antes de ela chegar ([antecipados](antecipados.md)) | o banco do Cartão A |
+| `dataDaParcela` (item 91) | o dia da parcela quando o banco repete a data da compra em todas: a que ainda vai cair passa para o mês dela, e a confirmada também, nas compras de 2026-12-01 em diante | o banco do Cartão A |
+
+Nesse mesmo banco, `trocas` dá às parcelas da 2ª em diante a categoria da 1ª; ali, ao contrário do Pix no crédito, a regra do usuário vale mais.
 
 **Fica de fora até ter caso:** a tradução da lista da conta (65 e 66). Quando vier, entra em `sincronizarItem`, com
 a lista inteira da conta em mãos, antes de `salvarTransacoes` e `removerSumidos` (os dois comparam datas). `bruto` continua como o banco mandou.

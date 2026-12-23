@@ -189,6 +189,7 @@ function calcular(regras: Regra[]) {
     foraDoResumo: new Set((db.prepare("SELECT id FROM categorias WHERE grupo = 'transferencia'").all() as { id: number }[]).map((c) => c.id)),
     categoriaPorNome,
     vinculados,
+    temRegra: (l: Linha) => sugestoes.get(l.id)?.regra_id != null,
   };
   const trocas = trocasDe(linhas, contexto);
   return alvo.map((l) => ({ l, ...(trocas.has(l.id) ? { categoria_id: trocas.get(l.id)!, regra_id: null } : sugestoes.get(l.id)!) }));

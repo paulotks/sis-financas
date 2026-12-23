@@ -18,7 +18,7 @@ import { INVESTIMENTOS, patrimonio, posicoes, registrarSaldos } from "./patrimon
 import { ErroPluggy, pluggy } from "./pluggy.js";
 import { chaveDe, deveCobrar } from "./recorrentes.js";
 import { diasDoMes, faltaParaMetas, fechadosAntes, mediana, MESES_ACUMULADO, nivelDo, projetarMes, somarMes } from "./ritmo.js";
-import { salvarConexao, sincronizar, sincronizarAtualizados } from "./sync.js";
+import { datarParcelas, salvarConexao, sincronizar, sincronizarAtualizados } from "./sync.js";
 import {
   aCaminhoDoMes, BASE_RESUMO, diasComDado, ENTRADA, ESTORNO, fimDoMes, GASTO, gastosPorCategoria, historicoPF, LANCAMENTOS, listarRecorrentes, naoApareceuPF,
   NO_RESUMO, normalPorCategoria, periodo, previstasPF, reguaDoMes, SOMA, somar, totaisDoMes, totaisPorMes, ultimoDiaComDado,
@@ -33,6 +33,7 @@ import type {
 migrar();
 copiaDoDia();
 setInterval(copiaDoDia, 3_600_000).unref();
+transacao(datarParcelas); // peça nova no adaptador vale também para as parcelas que já estão na base
 transacao(reaplicarRegras); // mudança no mapa de categorias passa a valer também para o que já está na base
 
 export const app = Fastify({ logger: { level: "info", transport: undefined } });
@@ -694,6 +695,7 @@ app.delete("/api/lancamentos/antecipados/:id", async (req): Promise<Ok> => {
   transacao(() => {
     db.prepare("DELETE FROM lancamentos WHERE id = ?").run(l.id);
     conciliar(l.conta_id); // a oficial que ele ocupava pode ser de outro
+    reaplicarRegras();
   });
   return { ok: true };
 });

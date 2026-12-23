@@ -21,6 +21,21 @@ Spec: [antecipados](specs/antecipados.md). Migração 20 (tabelas `antecipados` 
   Mais um sorteio de compras fictícias em `antecipados.puro.test.ts` (`SORTEIO=20000` roda o longo).
 - De fora: ver "O que fica de fora" na spec.
 
+## Parcelas futuras com a data da compra, item 91 (2026-12-23)
+
+Sem migração. Peças novas no adaptador do banco do Cartão A ([adaptadores](specs/adaptadores.md)).
+
+- **O que era:** o banco passou a mandar todas as parcelas de uma vez, a confirmar (`PENDING`), com a data da compra. O mês da compra contava a compra inteira.
+  Da 2ª em diante vinham sem o tipo de loja e com a categoria errada.
+- **Como ficou:** cada parcela vai para o mês dela, no dia da compra (31 vira o último dia do mês). A da 2ª em diante segue a categoria da 1ª,
+  inclusive a editada à mão, sem virar edição; regra do usuário vale mais. O `bruto` não muda, e a subida do app corrige o que já estava na base.
+- **Confirmada com outro id:** valor e dia da compra iguais bastam para reconhecer a parcela, mesmo com data e descrição novas, e a edição passa para ela. A busca na
+  Pluggy recua até a compra mais antiga com parcela mudada de mês, enquanto a conferência dos sumidos (60 dias) alcança a parcela.
+- **Confirmada com a data da compra** (ou poucos dias depois), como no histórico: também vai para o mês dela, só nas compras de 2026-12-01 em diante.
+- Conferido na cópia com compras fictícias: só mudam os meses dessas parcelas; sem elas, nada muda.
+- De fora: as confirmadas antigas que caem juntas no mesmo mês (há poucas, neste e em outros dois cartões) continuam como o banco mandou. A prevista e a
+  confirmada na mesma lista contariam as duas até a prevista sair: nunca visto, espera caso real.
+
 ## Compras a caminho, item 90 (2026-12-23)
 
 Spec: [compras-a-caminho](specs/compras-a-caminho.md). Migração 19 (tabela `respostas_aumento`, só acrescenta).

@@ -4,6 +4,7 @@
  * Não importa db.ts: recebe pronto o que precisa da base.
  */
 import type { PConta } from "./pluggy.js";
+import { diaEm, mesesEntre, somarMes } from "./ritmo.js";
 
 /** O que decide a categoria de um lançamento. */
 export interface Movimento {
@@ -28,6 +29,17 @@ export interface Linha extends Movimento {
   oculta: number;
   momento: string; // com hora; nas parcelas é a data da compra, igual em todas
 }
+/** Uma parcela de cartão como o banco mandou. */
+export interface ParcelaDoBanco {
+  conta_id: string;
+  parcela: number;
+  total_parcelas: number;
+  valor_centavos: number;
+  status: string | null;
+  dia: string; // o `date` do bruto
+  compra: string | null; // o dia de `purchaseDate`
+  fatura: string | null; // `billForecastDate`, AAAA-MM
+}
 interface Contexto {
   /** A categoria que a linha teria sem as trocas. */
   categoriaDe: (l: Linha) => number | null;
@@ -36,6 +48,8 @@ interface Contexto {
   categoriaPorNome: (nome: string) => number | null;
   /** Pagamentos de cartão manual (lote 8): saem do resumo pelo vínculo, não por decisão do usuário; não travam o Pix no crédito. */
   vinculados: Set<string>;
+  /** Categoria vinda de regra do usuário. */
+  temRegra: (l: Linha) => boolean;
 }
 interface Adaptador {
   nome: string;
@@ -59,6 +73,8 @@ interface Adaptador {
   diaNaFatura?: (data: string, momento: string | null | undefined) => string;
   /** As compras chegam dias depois, mas o limite usado já as conta: estimar pelo aumento dele (a-caminho.ts). */
   comprasACaminho?: true;
+  /** O dia da parcela, quando o `date` não serve. `todas` = as parcelas da mesma conta. */
+  dataDaParcela?: (p: ParcelaDoBanco, todas: ParcelaDoBanco[]) => string;
   /** A hora da compra já vem em Brasília, marcada como UTC (com Z): não se tiram as 3 horas. */
   horaLocal?: true;
   /** O horário com que o banco marca "só tenho o dia" (com Z, como vem). */
@@ -86,7 +102,17 @@ const ADAPTADORES: Record<string, Adaptador> = {
     fechamentoAbreOSeguinte: true,
     diaNaFatura: (data, momento) => diaSeguinte(momento ? diaEmBrasilia(momento, data) : data),
   },
-  "380": { nome: "PicPay", fechamentoAbreOSeguinte: true, comprasACaminho: true, horaLocal: true, semHora: /T19:00:00\.001Z$/, antecipados: true },
+  // o PicPay manda todas as parcelas no dia da compra, com data dela; da 2ª em diante, sem MCC e com a categoria trocada
+  "380": {
+    nome: "PicPay",
+    trocas: categoriaDaPrimeira,
+    fechamentoAbreOSeguinte: true,
+    comprasACaminho: true,
+    dataDaParcela: parcelaNoMesDela,
+    horaLocal: true,
+    semHora: /T19:00:00\.001Z$/,
+    antecipados: true,
+  },
   "323": {
     nome: "Mercado Pago",
     internos: [
@@ -137,6 +163,8 @@ export const comprasACaminho = (banco: string | null) => !!ADAPTADORES[banco ?? 
 export const horaLocal = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.horaLocal;
 /** Banco sem a peça, ou que ainda não se sabe: não aceita. */
 export const aceitaAntecipado = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.antecipados;
+/** Banco sem a peça, ou que ainda não se sabe: nada a fazer, a parcela fica no `date` que o banco mandou. */
+export const dataDaParcela = (banco: string | null) => ADAPTADORES[banco ?? ""]?.dataDaParcela;
 export const nomeDoBanco = (banco: string | null) => ADAPTADORES[banco ?? ""]?.nome;
 
 /** A data em Brasília (UTC−3, sem horário de verão desde 2019). Meia-noite em UTC ou em Brasília é só a data: o banco não mandou a hora. */
@@ -189,4 +217,50 @@ function pixNoCredito(linhas: Linha[], { categoriaDe, foraDoResumo, categoriaPor
     for (const l of parcelas) if (!l.categoria_manual && categoriaDe(l) === null) trocas.set(l.id, categoriaDe(saiu));
   }
   return trocas;
+}
+
+/** Mesma compra, tirando o dia: a 1ª parcela leva os centavos da divisão. A hora e a descrição mudam entre as parcelas. */
+const mesmaDivisao = <T extends { conta_id: string; total_parcelas: number | null; valor_centavos: number }>(a: T, b: T) =>
+  a.conta_id === b.conta_id && a.total_parcelas === b.total_parcelas && Math.abs(a.valor_centavos - b.valor_centavos) <= a.total_parcelas!;
+
+/**
+ * Só as compras daqui em diante têm a parcela confirmada corrigida. Há confirmadas antigas com o mesmo defeito, mas elas mudariam meses já
+ * fechados e conferidos: só mudam se o Paulo pedir (aí é só apagar esta data).
+ */
+const CONFIRMADAS_DESDE = "2026-12-01";
+/** Confirmada a menos disto da compra não é a data dela: a 2ª cai cerca de um mês depois. Com folga: o banco às vezes põe uns dias a mais. */
+const DIAS_PERTO_DA_COMPRA = 15;
+
+/**
+ * A parcela da 2ª em diante com a data da compra passa para o mês dela, no dia da compra: a que ainda vai cair (PENDING) e a confirmada
+ * (POSTED), que no histórico também veio assim. São parcela − 1 meses; na PENDING, os da fatura prevista dela menos a da 1ª, se a 1ª também
+ * for PENDING (na confirmada esse campo passa a ser outra coisa, o mês da compra).
+ */
+function parcelaNoMesDela(p: ParcelaDoBanco, todas: ParcelaDoBanco[]) {
+  if (p.parcela < 2) return p.dia;
+  if (p.status !== "PENDING") {
+    const perto = p.compra && p.compra >= CONFIRMADAS_DESDE && Date.parse(p.dia) - Date.parse(p.compra) < DIAS_PERTO_DA_COMPRA * 86_400_000;
+    return perto ? diaEm(somarMes(p.compra!.slice(0, 7), p.parcela - 1), p.compra!) : p.dia;
+  }
+  if ((p.compra ?? p.dia) !== p.dia) return p.dia;
+  const primeira = todas.find((x) => x.parcela === 1 && mesmaDivisao(x, p) && (x.compra ?? x.dia) === p.dia);
+  if (!p.compra && !primeira) return p.dia; // nada diz que esse dia é o da compra
+  const meses = p.fatura && primeira?.fatura && primeira.status === "PENDING" ? mesesEntre(primeira.fatura, p.fatura) : p.parcela - 1;
+  return diaEm(somarMes(p.dia.slice(0, 7), meses), p.dia);
+}
+
+/**
+ * Da 2ª parcela em diante vale a categoria da 1ª (inclusive a editada à mão), menos onde há regra do usuário. 1ª sem categoria: não muda nada.
+ * ponytail: duas compras no mesmo dia, com o mesmo valor e número de parcelas, se separam pelo começo da descrição.
+ */
+function categoriaDaPrimeira(linhas: Linha[], { categoriaDe, temRegra }: Contexto) {
+  const dia = (l: Linha) => l.momento.slice(0, 10), texto = (l: Linha) => (l.descricao_original ?? "").toLowerCase();
+  const parceladas = linhas.filter((l) => l.banco !== null && l.conta_tipo === "CREDIT" && (l.total_parcelas ?? 0) > 1 && l.status !== "REMOVIDO");
+  const primeiras = parceladas.filter((l) => l.parcela === 1);
+  return new Map(parceladas.flatMap((l): [string, number][] => {
+    if ((l.parcela ?? 1) < 2 || l.categoria_manual || temRegra(l)) return [];
+    const dela = primeiras.filter((p) => mesmaDivisao(p, l) && dia(p) === dia(l));
+    const categoria = categoriaDe(dela.find((p) => texto(p).startsWith(texto(l))) ?? dela[0] ?? l);
+    return categoria === null ? [] : [[l.id, categoria]];
+  }));
 }
