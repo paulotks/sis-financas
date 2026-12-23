@@ -1,6 +1,7 @@
 import { agora, centavos, db, transacao } from "./db.js";
 import { env } from "./env.js";
 import { codigoDoBanco } from "./adaptadores.js";
+import { conciliar, trocarOficial } from "./antecipados.js";
 import { carregarRegras, reaplicarRegras, sugerirCategoria } from "./categorizar.js";
 import { registrarSaldos } from "./patrimonio.js";
 import { ErroPluggy, pluggy, type PConta, type PInvestimento, type PItem, type PReserva, type PTransacao } from "./pluggy.js";
@@ -177,6 +178,7 @@ function listaCompleta({ status, executionStatus, statusDetail }: PItem, c: PCon
  * aparece na lista, não soma, e volta ao normal se o banco o devolver (o status vem do banco a cada sincronização).
  * Candidato a substituto: chegou nesta sincronização ou depois da última vez que o antigo veio (se a limpeza ficou parada,
  * ver listaCompleta), e o Paulo ainda não editou.
+ * A oficial de um antecipado (ou que o Paulo disse não ser a dele) também procura substituto: o par e o "não é esta" não podem se perder.
  * ponytail: substituto = mesma parcela e 2 de 3 entre valor, data e descrição; usar o providerId se isso errar com dados reais.
  */
 function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos: string[]) {
@@ -185,24 +187,27 @@ function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos:
   const limite = [de, diasAtras(DIAS_CONFERENCIA), maisAntigo].sort()[2];
   const sumidos = db.prepare(
     `SELECT id, data, descricao, descricao_original, valor_centavos, parcela, categoria_id, categoria_manual, paga_conta_id, notas, tags, ignorado, atualizado_em,
-       COALESCE(descricao,'') NOT IN (COALESCE(descricao_original,''), COALESCE(json_extract(bruto,'$.description'),'')) AS descricao_editada
+       COALESCE(descricao,'') NOT IN (COALESCE(descricao_original,''), COALESCE(json_extract(bruto,'$.description'),'')) AS descricao_editada,
+       EXISTS (SELECT 1 FROM antecipados WHERE oficial_id = lancamentos.id AND conferir = 0) AS tem_antecipado,
+       EXISTS (SELECT 1 FROM antecipados_separados WHERE oficial_id = lancamentos.id) AS separado
      FROM lancamentos
      WHERE conta_id = ? AND data > ? AND bruto IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?))`,
   ).all(contaId, limite, JSON.stringify(lista.map((t) => t.id))) as {
     id: string; data: string; descricao: string; descricao_original: string; valor_centavos: number; parcela: number | null;
     categoria_id: number | null; categoria_manual: number; paga_conta_id: string | null; notas: string | null; tags: string; ignorado: number; atualizado_em: string | null;
-    descricao_editada: number;
+    descricao_editada: number; tem_antecipado: number; separado: number;
   }[];
   const livres = new Set(lista.map((t) => t.id));
   const buscar = db.prepare(
     `SELECT id FROM lancamentos
      WHERE id IN (SELECT value FROM json_each(?)) AND (id IN (SELECT value FROM json_each(?)) OR criado_em > ?)
        AND NOT categoria_manual AND NOT ignorado AND notas IS NULL AND tags = '[]'
+       AND id NOT IN (SELECT oficial_id FROM antecipados WHERE oficial_id IS NOT NULL AND conferir = 0)
        AND parcela IS ? AND (valor_centavos = ?) + (data = ?) + (descricao_original = ?) >= 2
      ORDER BY (valor_centavos = ?) + (descricao_original = ?) DESC, abs(julianday(data) - julianday(?)) LIMIT 1`,
   );
   for (const s of sumidos) {
-    if (s.categoria_manual || s.ignorado || s.notas || s.tags !== "[]" || s.descricao_editada) {
+    if (s.categoria_manual || s.ignorado || s.notas || s.tags !== "[]" || s.descricao_editada || s.tem_antecipado || s.separado) {
       const par = buscar.get(JSON.stringify([...livres]), JSON.stringify(novos), s.atualizado_em, s.parcela, s.valor_centavos, s.data,
         s.descricao_original, s.valor_centavos, s.descricao_original, s.data) as { id: string } | undefined;
       if (!par) {
@@ -210,6 +215,7 @@ function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos:
         continue;
       }
       livres.delete(par.id);
+      trocarOficial(s.id, par.id);
       db.prepare("UPDATE lancamentos SET notas = ?, tags = ?, ignorado = ? WHERE id = ?").run(s.notas, s.tags, s.ignorado, par.id);
       if (s.categoria_manual)
         db.prepare("UPDATE lancamentos SET categoria_id = ?, categoria_manual = 1, regra_id = NULL, paga_conta_id = ? WHERE id = ?").run(s.categoria_id, s.paga_conta_id, par.id);
@@ -269,6 +275,7 @@ export async function sincronizarItem(itemId: string, desde?: string): Promise<R
       const r = transacao(() => {
         const r = salvarTransacoes(lista, regras, banco);
         if (listaCompleta(item, c)) removerSumidos(c.id, de, lista, r.novos);
+        conciliar(c.id); // depois da limpeza: a oficial recriada já está no lugar
         return r;
       });
       res.novos += r.novos.length;

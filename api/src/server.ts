@@ -7,8 +7,9 @@ import { z, ZodError } from "zod";
 import { candidatosPara, compromissosDoAno, compromissosDoMes, lerCadastros, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
 import { copiaDoDia, db, migrar, simplificar, transacao } from "./db.js";
 import { env } from "./env.js";
-import { horaLocal } from "./adaptadores.js";
-import { comprasACaminhoDosCartoes, RUIDO, totalDasParceladas } from "./a-caminho.js";
+import { aceitaAntecipado, compraEm } from "./adaptadores.js";
+import { conciliar, DIAS_ATRASADO, jaLancadas, juntar, LIVRE, separar, type Compra } from "./antecipados.js";
+import { comprasACaminhoDosCartoes, maisDias, RUIDO, totalDasParceladas } from "./a-caminho.js";
 import { faltasDosCartoes } from "./faltas.js";
 import { GRUPOS } from "./grupos.js";
 import { tipoDeLoja } from "./mcc.js";
@@ -24,7 +25,7 @@ import {
 } from "./totais.js";
 import { carregarRegras, limparCacheCategorias, NOMES_FIXOS, previaDaRegra, PRIORIDADE_PADRAO, reaplicarRegras, regraIgual } from "./categorizar.js";
 import type {
-  Analises, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
+  Analises, AntecipadosAbertos, AntecipadosLancados, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
   MetaLinha, Metas, Ok, Orcamento, Patrimonio, PreviaRegra, Recorrente, Regra, RegraCriada, RegraLinha, ResultadoSync, Resumo, Ritmo, Sincronizacao,
   TotaisLancamentos,
 } from "./tipos.js";
@@ -129,12 +130,13 @@ app.get("/api/contas", async (): Promise<Contas> => {
   const faltas = faltasDosCartoes(diaDeHoje());
   return {
     contas: (db.prepare(
-      `SELECT ct.*, cx.conector, cx.imagem_url, cx.ultimo_sync,
+      `SELECT ct.*, cx.conector, cx.imagem_url, cx.ultimo_sync, cx.banco,
          CASE WHEN ct.item_id IS NULL AND ct.tipo <> 'CREDIT'
            THEN (SELECT COALESCE(SUM(l.valor_centavos), 0) FROM lancamentos l WHERE l.conta_id = ct.id AND ${SOMA}) END AS saldo_lancado_centavos
        FROM contas ct LEFT JOIN conexoes cx ON cx.item_id = ct.item_id
        ORDER BY ct.pessoa, ct.tipo, COALESCE(ct.apelido, ct.nome)`,
-    ).all() as unknown as Omit<Conta, "faltas">[]).map((c) => ({ ...c, faltas: faltas.get(c.id) ?? null })),
+    ).all() as unknown as (Omit<Conta, "faltas" | "aceita_antecipado"> & { banco: string | null })[])
+      .map(({ banco, ...c }) => ({ ...c, aceita_antecipado: c.tipo === "CREDIT" && aceitaAntecipado(banco), faltas: faltas.get(c.id) ?? null })),
     investimentos: db.prepare(
       `SELECT i.*, cx.conector FROM (${INVESTIMENTOS}) i JOIN conexoes cx ON cx.item_id = i.item_id ORDER BY i.nome`,
     ).all() as unknown as Investimento[],
@@ -373,30 +375,35 @@ function faturaDe(data: string, fechamento: number | null, vencimento: number | 
 
 // ---------------- lançamentos ----------------
 
+/** Precisa de `l` = o lançamento antecipado. */
+const ATRASADO = `l.data < date('now', 'localtime', '-${DIAS_ATRASADO} days')`;
+/** O antecipado que a oficial substituiu fica guardado (para separar), fora de toda lista. */
+const VISIVEL = "l.id NOT IN (SELECT id FROM antecipados WHERE oficial_id IS NOT NULL AND conferir = 0)";
 const SELECT_LANC = `
   SELECT l.id, l.conta_id, l.data, l.descricao, l.descricao_original, l.valor_centavos, l.tipo, l.status,
          l.categoria_id, l.categoria_manual, l.categoria_pluggy, l.comerciante, l.parcela, l.total_parcelas,
          l.notas, l.tags, l.ignorado, l.mcc, l.fatura_mes, l.paga_conta_id, ct.item_id IS NULL AS manual, l.id LIKE 'resto-%' AS resto,
-         json_extract(l.bruto, '$.creditCardMetadata.cardNumber') AS cartao_final,
+         COALESCE(an.cartao_final, json_extract(l.bruto, '$.creditCardMetadata.cardNumber')) AS cartao_final,
+         CASE WHEN an.id IS NOT NULL THEN json_object('situacao', CASE WHEN an.oficial_id IS NULL THEN 'esperando' WHEN an.conferir THEN 'conferir' ELSE 'juntado' END,
+           'atrasado', json(CASE WHEN an.oficial_id IS NULL AND ${ATRASADO} THEN 'true' ELSE 'false' END),
+           'oficial', CASE WHEN o.id IS NOT NULL THEN json_object('id', o.id, 'data', o.data, 'descricao', o.descricao, 'valor_centavos', o.valor_centavos) END) END AS antecipado,
+         CASE WHEN ja.id IS NOT NULL THEN json_object('id', ja.id, 'descricao', ja.descricao, 'data', ja.data, 'valor_centavos', ja.valor_centavos) END AS juntou,
+         CASE WHEN an.id IS NOT NULL THEN l.data || COALESCE(' ' || an.hora, '') END AS compra_antecipada,
          COALESCE(json_extract(l.bruto, '$.creditCardMetadata.transactionDateTime'), json_extract(l.bruto, '$.creditCardMetadata.purchaseDate')) AS compra_utc,
          (SELECT banco FROM conexoes WHERE item_id = ct.item_id) AS banco,
          COALESCE(ct.apelido, ct.nome) AS conta, ct.tipo AS conta_tipo, ct.pessoa,
          cat.nome AS categoria, cat.cor AS categoria_cor, cat.grupo AS categoria_grupo,
          ${SOMA} AS soma, ${ESTORNO} AS estorno
-  ${LANCAMENTOS}`;
+  ${LANCAMENTOS}
+  LEFT JOIN antecipados an ON an.id = l.id LEFT JOIN lancamentos o ON o.id = an.oficial_id
+  LEFT JOIN antecipados jan ON jan.oficial_id = l.id AND jan.conferir = 0 LEFT JOIN lancamentos ja ON ja.id = jan.id`;
 
-/** Data e hora da compra em Brasília (UTC−3, sem horário de verão desde 2019). Meia-noite em UTC ou em Brasília é só a data: o banco não mandou a hora. */
-function compraEm(utc: unknown, banco: string | null): string | null {
-  if (typeof utc !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(utc)) return null;
-  if (/T0[03]:00:00(\.0+)?Z$/.test(utc)) return utc.slice(0, 10);
-  const ms = Date.parse(utc);
-  return Number.isNaN(ms) ? null : new Date(ms - (horaLocal(banco) ? 0 : 3) * 3600_000).toISOString().slice(0, 16).replace("T", " ");
-}
-
-const formatarLanc = ({ compra_utc, banco, ...r }: Record<string, unknown>): Lancamento => ({
+const formatarLanc = ({ compra_utc, compra_antecipada, banco, ...r }: Record<string, unknown>): Lancamento => ({
   ...r,
   tipo_de_loja: tipoDeLoja(r.mcc as number | null),
-  compra_em: compraEm(compra_utc, banco as string | null),
+  compra_em: compra_antecipada ?? compraEm(compra_utc, banco as string | null),
+  antecipado: r.antecipado ? JSON.parse(String(r.antecipado)) : null,
+  juntou: r.juntou ? JSON.parse(String(r.juntou)) : null,
   tags: JSON.parse(String(r.tags ?? "[]")),
   ignorado: !!r.ignorado,
   soma: !!r.soma,
@@ -417,10 +424,11 @@ function filtroDeLancamentos(query: unknown) {
       pendentes: z.enum(["1", "0"]).optional(),
       estornos: z.enum(["1", "0"]).optional(),
       sem_parcelas_antigas: z.enum(["1", "0"]).optional(), // parcelada só na 1/n
+      antecipados: z.enum(["1", "0"]).optional(), // só os que esperam a oficial ou a conferência
       pessoa: z.enum(["PF", "PJ"]).optional(),
     })
     .parse(query);
-  const onde: string[] = ["ct.oculta = 0"];
+  const onde: string[] = ["ct.oculta = 0", VISIVEL];
   const vals: (string | number)[] = [];
   if (q.mes) (onde.push("l.data BETWEEN ? AND ?"), vals.push(`${q.mes}-01`, fimDoMes(q.mes)));
   if (q.conta === "cartoes") onde.push("ct.tipo IS 'CREDIT'");
@@ -430,6 +438,7 @@ function filtroDeLancamentos(query: unknown) {
   if (q.pessoa) (onde.push("ct.pessoa = ?"), vals.push(q.pessoa));
   if (q.pendentes === "1") onde.push(`l.categoria_id IS NULL AND ${SOMA}`);
   if (q.estornos === "1") onde.push(ESTORNO);
+  if (q.antecipados === "1") onde.push("l.id IN (SELECT id FROM antecipados)");
   if (q.sem_parcelas_antigas === "1") onde.push("(l.parcela IS NULL OR l.parcela <= 1)");
   if (q.busca) {
     // instr e não LIKE: "%" e "_" digitados são texto, não coringa
@@ -480,6 +489,7 @@ app.patch("/api/lancamentos/:id", async (req): Promise<LancamentoEditado> => {
     })
     .parse(req.body);
 
+  if (db.prepare("SELECT 1 FROM antecipados WHERE id = ? AND oficial_id IS NOT NULL AND conferir = 0").get(id)) throw conflito("este antecipado já virou a compra do banco: edite a do banco");
   if (id.startsWith("resto-")) throw erro400("o resto da fatura não se edita: lance as compras ou mude o valor da fatura em Contas do mês");
   const sets: string[] = ["atualizado_em = datetime('now','localtime')"];
   const vals: (string | number | null)[] = [];
@@ -595,6 +605,127 @@ app.delete("/api/lancamentos/manuais/:id", async (req): Promise<Ok> => {
   return { ok: true };
 });
 
+// ---------------- lançamentos antecipados: a compra do cartão conectado lançada antes de o banco mandar (o casamento fica em antecipados.ts) ----------------
+
+const DIAS_PARA_ANTECIPAR = 60;
+const camposAntecipado = z.object({
+  data: dataValida,
+  hora: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().default(null),
+  descricao: z.string().trim().min(1).max(200),
+  valor: z.number().int().positive().max(1e11), // centavos de uma parcela, positivo: é sempre compra
+  parcelas: z.number().int().min(1).max(48).default(1),
+  cartao_final: z.string().regex(/^\d{4}$/).nullable().default(null),
+  categoria_id: z.number().int().nullable().default(null), // null = pelas regras
+}).strict();
+type CamposAntecipado = z.infer<typeof camposAntecipado>;
+
+function conferirDataDoAntecipado(data: string) {
+  const hoje = diaDeHoje();
+  if (data > hoje) throw erro400(`a compra de ${data} é no futuro`);
+  if (data < maisDias(hoje, -DIAS_PARA_ANTECIPAR)) throw erro400(`a compra de ${data} é de mais de ${DIAS_PARA_ANTECIPAR} dias atrás: confira o ano`);
+}
+const compraAntecipada = (d: CamposAntecipado) => ({ data: d.data, hora: d.hora, valor: d.valor, parcelas: d.parcelas, final: d.cartao_final, nome: d.descricao });
+const idDoAntecipado = (params: unknown) => {
+  const { id } = z.object({ id: z.string().min(1).max(100) }).parse(params);
+  ouNaoEncontrado(db.prepare("SELECT 1 FROM antecipados WHERE id = ?").get(id), "lançamento antecipado");
+  return id;
+};
+/** O que já juntou é da oficial: para mexer nele, separe antes. */
+const antecipadoAberto = (params: unknown) => {
+  const l = lerLancamento(idDoAntecipado(params));
+  if (l.antecipado!.situacao === "juntado") throw conflito(`este antecipado já virou "${l.antecipado!.oficial!.descricao}", do banco: separe os dois em Lançamentos antes de mexer nele`);
+  return l;
+};
+const antecipadosAbertos = (pessoa: string) => db.prepare(
+  `SELECT COUNT(*) FILTER (WHERE an.oficial_id IS NULL) AS esperando, COUNT(*) FILTER (WHERE an.conferir = 1) AS conferir,
+     COUNT(*) FILTER (WHERE an.oficial_id IS NULL AND ${ATRASADO}) AS atrasados
+   FROM antecipados an JOIN lancamentos l ON l.id = an.id JOIN contas ct ON ct.id = l.conta_id WHERE ct.pessoa = ? AND ct.oculta = 0`,
+).get(pessoa) as unknown as AntecipadosAbertos;
+
+/** Várias de uma vez, tudo ou nada. A que já está lançada não se grava de novo (print repetido); a que o banco já mandou junta na hora. */
+app.post("/api/lancamentos/antecipados", async (req): Promise<AntecipadosLancados> => {
+  const { conta_id, compras } = z.object({ conta_id: uuid, compras: z.array(camposAntecipado).min(1).max(100) }).strict().parse(req.body);
+  const conta = ouNaoEncontrado(db.prepare("SELECT ct.tipo, cx.banco FROM contas ct LEFT JOIN conexoes cx ON cx.item_id = ct.item_id WHERE ct.id = ?").get(conta_id) as { tipo: string; banco: string | null } | undefined, "conta");
+  if (conta.tipo !== "CREDIT" || !aceitaAntecipado(conta.banco)) throw erro400("esta conta não aceita lançamento antecipado: só cartão conectado de banco que demora a mandar as compras");
+  for (const c of compras) conferirDataDoAntecipado(c.data);
+  return transacao(() => {
+    const existentes = db.prepare(
+      `SELECT l.id, l.data, an.hora, -l.valor_centavos AS valor, COALESCE(l.total_parcelas, 1) AS parcelas, an.cartao_final AS final, l.descricao_original AS nome
+       FROM antecipados an JOIN lancamentos l ON l.id = an.id WHERE l.conta_id = ?`,
+    ).all(conta_id) as unknown as Omit<Compra, "classe">[];
+    const repetidas = jaLancadas(compras.map(compraAntecipada), existentes);
+    const novos = compras.filter((_, i) => !repetidas[i]).map((c) => {
+      const id = `antecipado-${crypto.randomUUID()}`, parcelada = c.parcelas > 1;
+      db.prepare(
+        `INSERT INTO lancamentos (id, conta_id, data, descricao_original, descricao, valor_centavos, tipo, status, categoria_id, categoria_manual, parcela, total_parcelas)
+         VALUES (?, ?, ?, ?, ?, ?, 'DEBIT', 'POSTED', ?, ?, ?, ?)`,
+      ).run(id, conta_id, c.data, c.descricao, c.descricao, -c.valor, c.categoria_id, c.categoria_id === null ? 0 : 1, parcelada ? 1 : null, parcelada ? c.parcelas : null);
+      db.prepare("INSERT INTO antecipados (id, hora, cartao_final) VALUES (?, ?, ?)").run(id, c.hora, c.cartao_final);
+      return id;
+    });
+    if (novos.length) (conciliar(conta_id), reaplicarRegras());
+    return { gravados: novos.map(lerLancamento), ja_existiam: repetidas.flatMap((id) => (id ? [lerLancamento(id)] : [])) };
+  });
+});
+app.get("/api/lancamentos/antecipados/:id", async (req): Promise<Lancamento> => antecipadoAberto(req.params));
+app.patch("/api/lancamentos/antecipados/:id", async (req): Promise<Lancamento> => {
+  const l = antecipadoAberto(req.params), pedido = req.body as Record<string, unknown> | null;
+  const d = Object.fromEntries(Object.entries(camposAntecipado.partial().parse(pedido)).filter(([k]) => k in pedido!)) as Partial<CamposAntecipado>; // sem os default
+  if (d.data) conferirDataDoAntecipado(d.data);
+  const parcelas = d.parcelas ?? l.total_parcelas ?? 1;
+  return transacao(() => {
+    db.prepare(
+      `UPDATE lancamentos SET data = ?, valor_centavos = ?, parcela = ?, total_parcelas = ?, descricao_original = COALESCE(?, descricao_original), descricao = COALESCE(?, descricao),
+         atualizado_em = datetime('now','localtime') WHERE id = ?`,
+    ).run(d.data ?? l.data, d.valor ? -d.valor : l.valor_centavos, parcelas > 1 ? 1 : null, parcelas > 1 ? parcelas : null, d.descricao ?? null, d.descricao ?? null, l.id);
+    if (d.categoria_id !== undefined) db.prepare("UPDATE lancamentos SET categoria_id = ?, categoria_manual = ?, regra_id = NULL WHERE id = ?").run(d.categoria_id, d.categoria_id === null ? 0 : 1, l.id);
+    if (d.hora !== undefined) db.prepare("UPDATE antecipados SET hora = ? WHERE id = ?").run(d.hora, l.id);
+    if (d.cartao_final !== undefined) db.prepare("UPDATE antecipados SET cartao_final = ? WHERE id = ?").run(d.cartao_final, l.id);
+    conciliar(l.conta_id);
+    reaplicarRegras();
+    return lerLancamento(l.id);
+  });
+});
+/** Segunda etapa do apagar, como no lançamento manual: só com a descrição e o valor (centavos) que o GET mostrou. */
+app.delete("/api/lancamentos/antecipados/:id", async (req): Promise<Ok> => {
+  const l = antecipadoAberto(req.params);
+  const pedido = z.object({ descricao: z.string(), valor: z.coerce.number().int() }).parse(req.query);
+  if (pedido.descricao !== l.descricao || pedido.valor !== l.valor_centavos) throw conflito(`nada foi apagado: o lançamento é "${l.descricao}" de ${l.valor_centavos} centavos`);
+  transacao(() => {
+    db.prepare("DELETE FROM lancamentos WHERE id = ?").run(l.id);
+    conciliar(l.conta_id); // a oficial que ele ocupava pode ser de outro
+  });
+  return { ok: true };
+});
+
+/** As compras do banco que podem ser a deste antecipado, da mais parecida à menos: quem escolhe é o Paulo. */
+const candidatasDoAntecipado = (l: Lancamento) =>
+  (db.prepare(`${SELECT_LANC} WHERE l.conta_id = ? AND l.data BETWEEN date(?, '-10 days') AND date(?, '+10 days') AND ${LIVRE}
+     ORDER BY abs(l.valor_centavos - ?), abs(julianday(l.data) - julianday(?)), l.id`).all(l.conta_id, l.data, l.data, l.valor_centavos, l.data) as Record<string, unknown>[]).map(formatarLanc);
+app.get("/api/lancamentos/antecipados/:id/oficiais", async (req): Promise<Lancamento[]> => candidatasDoAntecipado(antecipadoAberto(req.params)).slice(0, 8));
+app.put("/api/lancamentos/antecipados/:id/oficial", async (req): Promise<Lancamento> => {
+  const l = antecipadoAberto(req.params), { oficial_id } = z.object({ oficial_id: z.string().min(1).max(100) }).parse(req.body);
+  return transacao(() => {
+    ouNaoEncontrado(candidatasDoAntecipado(l).find((o) => o.id === oficial_id), "compra do banco livre neste cartão, a até 10 dias");
+    db.prepare("DELETE FROM antecipados_separados WHERE antecipado_id = ? AND oficial_id = ?").run(l.id, oficial_id);
+    juntar(l.id, oficial_id);
+    conciliar(l.conta_id);
+    reaplicarRegras();
+    return lerLancamento(oficial_id);
+  });
+});
+/** Separar (ou "não é esta", na dúvida): o antecipado volta a somar e o par não se forma mais. */
+app.delete("/api/lancamentos/antecipados/:id/oficial", async (req): Promise<Lancamento> => {
+  const l = lerLancamento(idDoAntecipado(req.params));
+  if (!l.antecipado!.oficial) throw conflito("este antecipado não está junto de nenhuma compra do banco");
+  return transacao(() => {
+    separar(l.id);
+    conciliar(l.conta_id);
+    reaplicarRegras();
+    return lerLancamento(l.id);
+  });
+});
+
 /** De qual compra veio um crédito no cartão: até 5 candidatas do mesmo cartão. Só mostra; quem escolhe é o Paulo. */
 app.get("/api/lancamentos/:id/compras", async (req): Promise<Lancamento[]> => {
   const { id } = z.object({ id: z.string().min(1).max(100) }).parse(req.params);
@@ -624,7 +755,7 @@ app.get("/api/resumo", async (req): Promise<Resumo> => {
   const { mes, pessoa } = z
     .object({ mes: z.string().regex(mesRe), pessoa: z.enum(["PF", "PJ"]).default("PF") })
     .parse(req.query);
-  return { mes, pessoa, ...totaisDoMes(mes, pessoa), porCategoria: gastosPorCategoria(mes, pessoa) };
+  return { mes, pessoa, ...totaisDoMes(mes, pessoa), porCategoria: gastosPorCategoria(mes, pessoa), antecipados: antecipadosAbertos(pessoa) };
 });
 
 // ---------------- orçamento (só PF: a empresa não entra no orçamento da casa) ----------------
@@ -752,10 +883,10 @@ app.put("/api/a-caminho", async (req): Promise<AumentoDoLimite> => {
     pelo_mcp: z.boolean().default(false),
   }).parse(req.body);
   const ler = () => comprasACaminhoDosCartoes(diaDeHoje()).find((c) => c.conta_id === d.conta_id)?.aumentos?.find((a) => a.data === d.data);
-  const { aumento, resposta } = ouNaoEncontrado(ler(), "aumento do limite à espera da compra");
+  const { aumento, antecipado, resposta } = ouNaoEncontrado(ler(), "aumento do limite à espera da compra");
   if (d.pelo_mcp && (!d.compra || resposta?.compra === false)) throw conflito('"não é compra" e desfazer são decisões do Paulo, na tela Resumo');
   if (d.compra !== true && d.parceladas.length) throw erro400("parceladas só valem quando é compra");
-  if (totalDasParceladas(d.parceladas) > aumento + RUIDO) throw erro400("as parceladas (valor da parcela × parcelas) somam mais que o aumento do limite");
+  if (totalDasParceladas(d.parceladas) > aumento - antecipado + RUIDO) throw erro400("as parceladas (valor da parcela × parcelas) somam mais que o aumento do limite (sem o que já está lançado antes)");
   if (d.compra === null) db.prepare("DELETE FROM respostas_aumento WHERE conta_id = ? AND data = ?").run(d.conta_id, d.data);
   else
     db.prepare(

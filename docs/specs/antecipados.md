@@ -1,0 +1,61 @@
+# Lançamentos antecipados
+
+> Status: **em andamento**. Voltar ao [índice](../README.md).
+
+Item 91 ([entregues](../entregues.md)). Aprovado pelo Paulo em 2026-12-23. Base: [compras-a-caminho](compras-a-caminho.md).
+
+**Por quê:** as compras do Cartão A levam dias para chegar. As compras a caminho dizem *quanto*, mas não *o quê*. O Paulo manda à IA um print da
+fatura, a IA lança as compras pelo MCP, elas já entram no mês com categoria, e a oficial, quando chega, toma o lugar.
+
+## Como fica guardado
+
+- O antecipado é uma linha de `lancamentos` (id `antecipado-<uuid>`, `bruto` nulo), na conta do cartão conectado. Por isso soma em Resumo, alarme,
+  Orçamento, Análises e MCP sem SQL novo, e a sincronização, que só remove o que tem `bruto`, não o toca.
+- A tabela `antecipados` (migração 20) guarda o que não cabe na linha: hora, final do cartão, a oficial com que casou (única: uma oficial não serve a
+  dois), se o par está em dúvida e o que a oficial herdou. `antecipados_separados` guarda os pares que o Paulo desfez.
+- Só em cartão cujo adaptador liga `antecipados`. Sempre a 1ª parcela; as futuras não se criam (a previsão de parcelas já as mostra, à parte).
+- Data de hoje até 60 dias atrás: ano lido errado cairia calado num mês velho.
+
+## Casar com a oficial (`api/src/antecipados.ts`)
+
+Roda em toda sincronização e em toda gravação de antecipado, sempre do zero para o que não está firme.
+
+1. **Candidata:** compra do banco na mesma conta, à vista ou **1ª parcela**, ainda sem par. O banco manda as N parcelas juntas: as outras nunca são
+   candidatas nem dúvida.
+2. **Certa:** mesmo valor (na parcelada, a 1ª leva os centavos da divisão: até 1 centavo por parcela), mesmo número de parcelas, mesmo final (se os
+   dois têm) e hora a até 5 minutos; sem hora em um dos lados, o mesmo dia. O banco marca "sem hora" com um horário fixo (`semHora`, no adaptador).
+3. Um para um, da mais perto para a mais longe; o nome só desempata.
+4. **Dúvida** (não junta sozinho; pede para conferir): empate entre candidatas diferentes, ou parecida mas não igual (mesmo valor no mesmo dia em outra
+   hora ou no dia vizinho; valor diferente no mesmo minuto; valor até 10% diferente no mesmo dia com nome em comum).
+5. **Enquanto há dúvida, o antecipado não soma:** a oficial já soma, e contar as duas seria contar em dobro. "Juntar" confirma; "Não é esta" separa, e ele
+   volta a somar.
+6. **Ao juntar**, a oficial herda categoria, descrição, notas, etiquetas e o "ignorar" editados à mão, menos o que já foi editado nela. O antecipado fica
+   guardado, fora da soma e da lista, para poder separar. Separar devolve à oficial o que era dela e não junta mais aquele par.
+7. **A Pluggy apagou e recriou a oficial:** o par, a herança e o "não é esta" passam para a substituta. Sem substituta, o antecipado volta a esperar e a somar.
+8. **15 dias** da compra sem chegar: aviso. Continua somando até o Paulo decidir.
+9. Lançar o que já chegou junta na hora. Lançar de novo o que já foi lançado (mesmo dia, valor e parcelas, e a mesma hora ou, sem ela, o mesmo nome) não
+   grava e diz qual era; conta quantas há, então duas iguais no print são duas.
+
+## Compras a caminho
+
+O antecipado que espera **não conta como compra que chegou** (não encerra dias): ele desconta do aumento o que ocupa no limite (parcela × N).
+
+- A compra do dia *d* só pode estar nas leituras do dia *d* até a primeira do dia seguinte em diante. Fora delas não desconta.
+- Quando cabe em mais de um aumento, o desconto é distribuído para explicar o **máximo** possível (fluxo máximo), tirando primeiro do que já soma no mês,
+  depois do que espera resposta. Assim o que sobra nunca é maior que o real, seja qual for a leitura em que ela entrou.
+- Aumento explicado inteiro (folga de R$ 1) some, com a pergunta. Se o que sobrou é pouco só por causa de uma compra que ainda pode nem ter subido o limite,
+  a pergunta continua.
+- Parcelada já listada na resposta sai da lista quando o resto do aumento não a comporta.
+
+## Outros cuidados
+
+- **Recorrentes:** o antecipado que bate com a cobrança esperada (mesmo cartão, valor a até R$ 1, até 3 dias) entra na série dela, mesmo com outro nome:
+  senão a cobrança seria prevista de novo.
+- **Fatura fechada** não muda: o total é o do banco. **Patrimônio** não muda: o saldo do cartão já a tem.
+- **MCP:** lança (várias, tudo ou nada), edita e apaga em duas etapas. Juntar e separar ficam na tela.
+
+## O que fica de fora
+
+- Duas compras de mesmo valor, no mesmo dia, sem hora e com nomes que não ajudam: pede para conferir.
+- Compra cancelada antes de chegar: soma até o Paulo apagar (aviso em 15 dias).
+- Compra lançada no dia, antes de o limite subir: até a leitura seguinte pode esconder outra compra do mesmo dia (a menos).

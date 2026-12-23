@@ -61,6 +61,10 @@ interface Adaptador {
   comprasACaminho?: true;
   /** A hora da compra já vem em Brasília, marcada como UTC (com Z): não se tiram as 3 horas. */
   horaLocal?: true;
+  /** O horário com que o banco marca "só tenho o dia" (com Z, como vem). */
+  semHora?: RegExp;
+  /** Aceita lançar a compra antes de o banco mandar (antecipados.ts). */
+  antecipados?: true;
 }
 
 /** Chave: código COMPE. */
@@ -82,7 +86,7 @@ const ADAPTADORES: Record<string, Adaptador> = {
     fechamentoAbreOSeguinte: true,
     diaNaFatura: (data, momento) => diaSeguinte(momento ? diaEmBrasilia(momento, data) : data),
   },
-  "380": { nome: "PicPay", fechamentoAbreOSeguinte: true, comprasACaminho: true, horaLocal: true },
+  "380": { nome: "PicPay", fechamentoAbreOSeguinte: true, comprasACaminho: true, horaLocal: true, semHora: /T19:00:00\.001Z$/, antecipados: true },
   "323": {
     nome: "Mercado Pago",
     internos: [
@@ -131,6 +135,8 @@ export const diaNaFatura = (banco: string | null): NonNullable<Adaptador["diaNaF
 export const comprasACaminho = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.comprasACaminho;
 /** Banco sem a peça, ou que ainda não se sabe: a hora é UTC, como a documentação diz. */
 export const horaLocal = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.horaLocal;
+/** Banco sem a peça, ou que ainda não se sabe: não aceita. */
+export const aceitaAntecipado = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.antecipados;
 export const nomeDoBanco = (banco: string | null) => ADAPTADORES[banco ?? ""]?.nome;
 
 /** A data em Brasília (UTC−3, sem horário de verão desde 2019). Meia-noite em UTC ou em Brasília é só a data: o banco não mandou a hora. */
@@ -138,6 +144,13 @@ function diaEmBrasilia(utc: string, senao: string) {
   if (/T0[03]:00:00(\.0+)?Z$/.test(utc)) return utc.slice(0, 10);
   const ms = Date.parse(utc);
   return Number.isNaN(ms) ? senao : new Date(ms - 3 * 3600_000).toISOString().slice(0, 10);
+}
+/** Data e hora da compra em Brasília, "AAAA-MM-DD HH:MM", ou só a data se o banco não mandou a hora. */
+export function compraEm(utc: unknown, banco: string | null): string | null {
+  if (typeof utc !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(utc)) return null;
+  if (/T0[03]:00:00(\.0+)?Z$/.test(utc) || ADAPTADORES[banco ?? ""]?.semHora?.test(utc)) return utc.slice(0, 10);
+  const ms = Date.parse(utc);
+  return Number.isNaN(ms) ? null : new Date(ms - (horaLocal(banco) ? 0 : 3) * 3600_000).toISOString().slice(0, 16).replace("T", " ");
 }
 const diaSeguinte = (dia: string) => new Date(Date.parse(dia) + 86_400_000).toISOString().slice(0, 10);
 
