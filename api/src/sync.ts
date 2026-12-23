@@ -1,6 +1,6 @@
 import { agora, centavos, db, transacao } from "./db.js";
 import { env } from "./env.js";
-import { codigoDoBanco } from "./adaptadores.js";
+import { codigoDoBanco, dataDaParcela, type ParcelaDoBanco } from "./adaptadores.js";
 import { carregarRegras, reaplicarRegras, sugerirCategoria } from "./categorizar.js";
 import { registrarSaldos } from "./patrimonio.js";
 import { ErroPluggy, pluggy, type PConta, type PInvestimento, type PItem, type PReserva, type PTransacao } from "./pluggy.js";
@@ -158,6 +158,27 @@ function salvarTransacoes(lista: PTransacao[], regras: ReturnType<typeof carrega
   return { novos, atualizados, recusados };
 }
 
+const DIA_DO_BANCO = "substr(json_extract(bruto, '$.date'), 1, 10)";
+const DIA_DA_COMPRA = "substr(json_extract(bruto, '$.creditCardMetadata.purchaseDate'), 1, 10)";
+
+/**
+ * Põe cada parcela no dia que o adaptador do banco diz (só o que tem a peça). Parte sempre do `bruto`, então repetir não muda nada: roda na
+ * subida, para o que já está na base, e a cada gravação da conta. Não mexe em `atualizado_em`, que removerSumidos compara.
+ */
+export function datarParcelas(contaId: string | null = null) {
+  const linhas = db.prepare(
+    `SELECT l.id, l.data, l.conta_id, l.parcela, l.total_parcelas, l.valor_centavos, l.status, cx.banco, ${DIA_DO_BANCO} AS dia, ${DIA_DA_COMPRA} AS compra,
+       substr(json_extract(bruto, '$.creditCardMetadata.billForecastDate'), 1, 7) AS fatura
+     FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id JOIN conexoes cx ON cx.item_id = ct.item_id
+     WHERE ct.tipo = 'CREDIT' AND l.total_parcelas > 1 AND l.parcela >= 1 AND l.bruto IS NOT NULL AND l.status IS NOT 'REMOVIDO' AND (? IS NULL OR l.conta_id = ?)`,
+  ).all(contaId, contaId) as unknown as (ParcelaDoBanco & { id: string; data: string; banco: string | null })[];
+  const gravar = db.prepare("UPDATE lancamentos SET data = ? WHERE id = ?");
+  for (const l of linhas) {
+    const data = dataDaParcela(l.banco)?.(l, linhas) ?? l.data;
+    if (data !== l.data) gravar.run(data, l.id);
+  }
+}
+
 /**
  * Dá para apagar o que não veio? Só se o banco entregou a lista inteira desta conta. OUTDATED, erro de login ou atualização
  * em andamento podem trazer só um pedaço, e sucesso parcial depende do produto que falhou (`statusDetail`; outro produto,
@@ -177,6 +198,7 @@ function listaCompleta({ status, executionStatus, statusDetail }: PItem, c: PCon
  * aparece na lista, não soma, e volta ao normal se o banco o devolver (o status vem do banco a cada sincronização).
  * Candidato a substituto: chegou nesta sincronização ou depois da última vez que o antigo veio (se a limpeza ficou parada,
  * ver listaCompleta), e o Paulo ainda não editou.
+ * Na parcela, valor e dia da compra bastam: ao confirmar, o banco pode mudar a data e a descrição juntas.
  * ponytail: substituto = mesma parcela e 2 de 3 entre valor, data e descrição; usar o providerId se isso errar com dados reais.
  */
 function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos: string[]) {
@@ -184,12 +206,12 @@ function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos:
   const maisAntigo = lista.reduce((m, t) => (t.date < m ? t.date : m), lista[0].date).slice(0, 10);
   const limite = [de, diasAtras(DIAS_CONFERENCIA), maisAntigo].sort()[2];
   const sumidos = db.prepare(
-    `SELECT id, data, descricao, descricao_original, valor_centavos, parcela, categoria_id, categoria_manual, paga_conta_id, notas, tags, ignorado, atualizado_em,
+    `SELECT id, data, descricao, descricao_original, valor_centavos, parcela, total_parcelas, ${DIA_DA_COMPRA} AS compra, categoria_id, categoria_manual, paga_conta_id, notas, tags, ignorado, atualizado_em,
        COALESCE(descricao,'') NOT IN (COALESCE(descricao_original,''), COALESCE(json_extract(bruto,'$.description'),'')) AS descricao_editada
      FROM lancamentos
      WHERE conta_id = ? AND data > ? AND bruto IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?))`,
   ).all(contaId, limite, JSON.stringify(lista.map((t) => t.id))) as {
-    id: string; data: string; descricao: string; descricao_original: string; valor_centavos: number; parcela: number | null;
+    id: string; data: string; descricao: string; descricao_original: string; valor_centavos: number; parcela: number | null; total_parcelas: number | null; compra: string | null;
     categoria_id: number | null; categoria_manual: number; paga_conta_id: string | null; notas: string | null; tags: string; ignorado: number; atualizado_em: string | null;
     descricao_editada: number;
   }[];
@@ -198,13 +220,14 @@ function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos:
     `SELECT id FROM lancamentos
      WHERE id IN (SELECT value FROM json_each(?)) AND (id IN (SELECT value FROM json_each(?)) OR criado_em > ?)
        AND NOT categoria_manual AND NOT ignorado AND notas IS NULL AND tags = '[]'
-       AND parcela IS ? AND (valor_centavos = ?) + (data = ?) + (descricao_original = ?) >= 2
-     ORDER BY (valor_centavos = ?) + (descricao_original = ?) DESC, abs(julianday(data) - julianday(?)) LIMIT 1`,
+       AND parcela IS ? AND ((valor_centavos = ?) + (data = ?) + (descricao_original = ?) >= 2
+         OR (parcela IS NOT NULL AND valor_centavos = ? AND total_parcelas = ? AND ${DIA_DA_COMPRA} = ?))
+     ORDER BY COALESCE(${DIA_DA_COMPRA} = ?, 0) DESC, (valor_centavos = ?) + (descricao_original = ?) DESC, abs(julianday(data) - julianday(?)) LIMIT 1`,
   );
   for (const s of sumidos) {
     if (s.categoria_manual || s.ignorado || s.notas || s.tags !== "[]" || s.descricao_editada) {
       const par = buscar.get(JSON.stringify([...livres]), JSON.stringify(novos), s.atualizado_em, s.parcela, s.valor_centavos, s.data,
-        s.descricao_original, s.valor_centavos, s.descricao_original, s.data) as { id: string } | undefined;
+        s.descricao_original, s.valor_centavos, s.total_parcelas, s.compra, s.compra, s.valor_centavos, s.descricao_original, s.data) as { id: string } | undefined;
       if (!par) {
         db.prepare("UPDATE lancamentos SET status = 'REMOVIDO' WHERE id = ?").run(s.id);
         continue;
@@ -262,12 +285,18 @@ export async function sincronizarItem(itemId: string, desde?: string): Promise<R
     for (const c of contas) {
       // Relê a janela inteira: a Pluggy cria lançamentos com data passada e parcelas com data futura, então partir
       // do "último lançamento" deixaria buracos. São poucas páginas de 500.
-      const de = desde ?? diasAtras(env.syncDiasIniciais);
+      // A parcela que mudamos de mês ainda está na Pluggy com a data da compra: sem recuar até ela, pareceria ter sumido. Só importa a que
+      // removerSumidos confere (o mesmo prazo): passado ele, a compra deixa de puxar a busca. O limite é na data da parcela, e não na da
+      // compra, senão as últimas de uma compra em mais de 12x seriam apagadas.
+      const { compra } = db.prepare(`SELECT date(MIN(${DIA_DO_BANCO}), '-1 day') AS compra FROM lancamentos WHERE conta_id = ? AND data > ? AND data > ${DIA_DO_BANCO}`)
+        .get(c.id, diasAtras(DIAS_CONFERENCIA)) as { compra: string | null };
+      const de = [desde ?? diasAtras(env.syncDiasIniciais), compra ?? "9999"].sort()[0];
       const lista: PTransacao[] = [];
       for await (const pagina of pluggy.transacoes(c.id, de)) lista.push(...pagina);
       // só grava com todas as páginas em mãos, numa transação: conta inteira ou nada
       const r = transacao(() => {
         const r = salvarTransacoes(lista, regras, banco);
+        datarParcelas(c.id);
         if (listaCompleta(item, c)) removerSumidos(c.id, de, lista, r.novos);
         return r;
       });

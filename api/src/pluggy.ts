@@ -95,6 +95,7 @@ export interface PTransacao {
     cardNumber?: string | null; // final do cartão (pode ser adicional ou virtual)
     transactionDateTime?: string | null; // data e hora da compra, UTC
     purchaseDate?: string | null; // idem, só nas parceladas
+    billForecastDate?: string | null; // AAAA-MM da fatura prevista (não é de todo banco)
   } | null;
 }
 export interface PFatura {
