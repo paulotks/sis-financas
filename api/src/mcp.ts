@@ -9,7 +9,7 @@ import { z } from "zod";
 import { GRUPOS } from "./grupos.js";
 import { chaveDe } from "./recorrentes.js"; // função pura, sem base
 import type {
-  ACaminhoDoMes, Analises, AntecipadosLancados, ApagarContaManual, AumentoDoLimite, CandidatosDoCartao, FaturaManual, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, ContaLinha, Contas, Lancamento, LancamentoEditado, ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio,
+  ACaminhoDoMes, Analises, AntecipadosLancados, ApagarContaManual, AumentoDoLimite, CandidatosDoCartao, FaturaManual, Categoria, CategoriaComUsos, CompromissoCadastrado, CompromissoFatura, Compromissos, CompromissosDoAno, Conexao, ContaLinha, Contas, Lancamento, LancamentoEditado, ListaLancamentos, Meta, Metas, Ok, Orcamento, Patrimonio,
   PreviaRegra, Recorrente, Regra, RegraCriada, Resumo, Ritmo, Sincronizacao, TotaisLancamentos,
 } from "./tipos.js"; // o formato das respostas da API; só tipo, some na compilação
 
@@ -43,8 +43,14 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
   Por isso nunca some com o Resumo nem com o Orçamento: são números diferentes de propósito, e nada daqui soma em total nenhum.
   livre_depois_das_contas = renda esperada − contas − metas: não é a sobra do Resumo nem a do Orçamento (o nome é outro de propósito).
   Certo: o que está paga (vem do lançamento do banco) e o total da fatura fechada (é o que o banco cobra, já com o que ficou da anterior).
-  Previsto: recorrente a pagar (pelo valor da última cobrança: conta de água e luz varia) e fatura estimada (estimada: true; o maior entre a
-  média das 3 últimas e o ja_comprometido do ciclo, que não sabe das compras que ainda virão). Sugestão é linha até o Paulo ignorar, na tela
+  Previsto: recorrente a pagar (pelo valor da última cobrança: conta de água e luz varia) e fatura estimada (estimada: true, de um ciclo que
+  ainda não abriu; o maior entre a média das 3 últimas e o ja_comprometido). Fatura aberta de cartão conectado (ate_agora: true): valor = o que já
+  está nela hoje: lançado, antecipado, parcela do ciclo que o banco ainda não mandou (prevista), compra adiada da anterior que volta nela
+  (compras_adiadas) e compras a caminho. Não é previsão do fechamento: so_referencia (média das 3 últimas e recorrentes que ainda vêm) não está somado.
+  Se o Paulo der o total que o app do banco mostra (ditado ou por print), mostre cartão, valor e quando foi visto, espere o ok e use
+  informar_fatura: ele passa a valer, mais as compras feitas depois; falta_explicar = o que o banco cobra e o app ainda não conhece (negativo:
+  o app conhece mais). Quando o banco manda o total da fechada, vale o do banco. Compra adiada para a fatura seguinte ("Pula Compra") é gasto uma vez,
+  no mês dela: o crédito e a nova cobrança são movimento interno e o app resolve sozinho; não mude a categoria deles. Sugestão é linha até o Paulo ignorar, na tela
   Recorrentes ou na Contas do mês (você só propõe). atrasada = venceu e os dados do banco já cobrem o dia; parada = confirmada que parou de cobrar (pergunte se
   cancelou). nao_paga = fatura não paga no prazo cujo saldo foi para a fatura seguinte (está no total dela: não conte duas vezes).
   pago_a_menos em fatura não paga = parcial (vale para o pagamento mínimo).
@@ -202,6 +208,17 @@ function agrupar(itens: Lancamento[]) {
     ids: ls.slice(0, 3).map((l) => l.id),
   }));
 }
+
+/** O que só a fatura aberta de cartão conectado tem. */
+const sobreAAberta = (l: CompromissoFatura) => ({
+  ...(l.ate_agora && { ate_agora: true }),
+  ...(l.referencia && { so_referencia: { media_das_3_ultimas: reais(l.referencia.media), recorrentes_que_ainda_vem: reais(l.referencia.recorrentes) } }),
+  ...(l.adiadas.length > 0 && { compras_adiadas: l.adiadas.map((a) => ({ descricao: a.descricao, valor: reais(a.valor) })) }),
+  ...(l.a_caminho > 0 && { compras_a_caminho: reais(l.a_caminho) }),
+  ...(l.informada && {
+    informada: { valor: reais(l.informada.valor), visto_em: l.informada.visto_em, compras_depois: reais(l.informada.depois), falta_explicar: reais(l.informada.falta_explicar) },
+  }),
+});
 
 export function criarServidor(base: string) {
   async function chamar<T>(metodo: string, caminho: string, corpo?: unknown): Promise<T> {
@@ -383,7 +400,7 @@ export function criarServidor(base: string) {
                 }
               : {
                   ...(l.manual && { cartao_manual: true }),
-                  pago_em: l.pago_em, ...(l.estimada && { estimada: true }), ...(l.sem_fatura && !l.estimada && (l.manual ? { sem_valor_da_fatura: true } : { banco_nao_mandou_a_fatura: true })),
+                  pago_em: l.pago_em, ...(l.estimada && { estimada: true }), ...sobreAAberta(l), ...(l.sem_fatura && !l.estimada && !l.ate_agora && (l.manual ? { sem_valor_da_fatura: true } : { banco_nao_mandou_a_fatura: true })),
                   ...(l.foi_para && { saldo_foi_para_a_fatura_de: l.foi_para }), ja_comprometido: reais(l.comprometido),
                   recorrentes_do_cartao: l.recorrentes.map((r) => ({ nome: r.nome, valor: reais(r.valor), ...(r.prevista && { prevista: true }) })),
                   parcelas: l.parcelas.map((p) => ({ descricao: p.descricao, parcela: `${p.parcela}/${p.total}`, valor: reais(p.valor), ...(p.prevista && { prevista: true }) })),
@@ -416,7 +433,7 @@ export function criarServidor(base: string) {
             meses: l.meses.flatMap((c, i) => c.map((x) => ({
               mes: d.meses[i].mes, dia: x.dia, valor: reais(x.valor), situacao: x.situacao,
               ...(x.situacao !== "paga" && x.pago > 0 && { pago_a_menos: reais(x.pago) }),
-              ...(x.tipo === "fatura" && x.estimada && { estimada: true }), ...(x.tipo === "fatura" && x.foi_para && { saldo_foi_para_a_fatura_de: x.foi_para }),
+              ...(x.tipo === "fatura" && x.estimada && { estimada: true }), ...(x.tipo === "fatura" && x.ate_agora && { ate_agora: true }), ...(x.tipo === "fatura" && x.foi_para && { saldo_foi_para_a_fatura_de: x.foi_para }),
               ...(x.tipo === "recorrente" && x.sugestao && { sugestao: true }), ...(x.tipo === "recorrente" && x.parada && { parada: true }),
               ...(x.tipo === "manual" && x.marcada && { marcada_a_mao: true }),
             }))),
@@ -912,6 +929,27 @@ export function criarServidor(base: string) {
         if (id === undefined) return enxugar(await chamar<Lancamento>("POST", "/api/lancamentos/manuais", corpo));
         if (!Object.values(corpo).some((v) => v !== undefined)) throw new Error("Nada para mudar.");
         return enxugar(await chamar<Lancamento>("PATCH", `/api/lancamentos/manuais/${encodeURIComponent(id)}`, corpo));
+      }),
+  );
+
+  servidor.registerTool(
+    "informar_fatura",
+    {
+      description: "Informa o total da fatura ABERTA de um cartão conectado, como o app do banco mostra (ditado pelo Paulo ou lido do print). Passa a valer em Contas do mês no lugar do cálculo, mais as compras feitas depois de visto_em; o total que o banco mandar ao fechar vale mais. Repetir troca o valor; valor null apaga e volta ao cálculo. Não muda gasto nem lançamento. Devolve a fatura com falta_explicar. Mostre cartão, vencimento, valor e quando foi visto, e só chame com o ok do Paulo. Cartão manual: definir_fatura_manual.",
+      inputSchema: {
+        conta_id: z.string().uuid().describe("id do cartão, vindo de contas"),
+        mes: mes.describe("AAAA-MM do vencimento da fatura com ate_agora: true em compromissos_do_mes"),
+        valor: z.number().positive().max(1e9).nullable().describe("em reais; null apaga"),
+        visto_em: z.string().regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/).optional().describe("quando ele viu o valor, AAAA-MM-DD HH:MM em Brasília; sem ele, agora"),
+      },
+      annotations: TROCA,
+    },
+    (a) =>
+      tentar(async () => {
+        const url = `/api/compromissos/faturas/${a.conta_id}/${a.mes}`;
+        if (a.valor === null) return chamar<Ok>("DELETE", url);
+        const f = await chamar<CompromissoFatura>("PUT", url, { valor: Math.round(a.valor * 100), visto_em: a.visto_em });
+        return { cartao: f.nome, vencimento: f.dia, valor: reais(f.valor), ...sobreAAberta(f), ja_comprometido: reais(f.comprometido) };
       }),
   );
 

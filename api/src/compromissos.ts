@@ -3,7 +3,8 @@
  * soma em Resumo, Orçamento, alarme, Análises, metas ou patrimônio. Uma linha por conta cadastrada à mão, por recorrente que sai de conta e
  * por fatura de cartão PF visível; o que é pago no cartão está dentro da fatura. As funções puras montam um mês: a aba Ano chama as mesmas.
  */
-import { diaNaFatura, fechamentoAbreOSeguinte } from "./adaptadores.js";
+import { comprasACaminhoDosCartoes } from "./a-caminho.js";
+import { compraEm, comprasAdiadas, dataDaParcela, diaNaFatura, faturaPrevista, fechamentoAbreOSeguinte } from "./adaptadores.js";
 import { db } from "./db.js";
 import { menosDias, previstas, type Prevista } from "./faltas.js";
 import { chaveDe, deveCobrar, nomeDe, type Recorrente } from "./recorrentes.js";
@@ -114,6 +115,18 @@ export interface LancadoNoCartao {
   parcela: number | null;
   total_parcelas: number | null;
   momento?: string | null; // `date` do bruto (UTC): o adaptador pode precisar da hora para achar o ciclo
+  original?: string | null; // a descrição do banco: é por ela que se acha a compra adiada
+  compra?: string | null; // o dia da compra, nas parceladas
+  status?: string | null;
+  previsao?: string | null; // `billForecastDate`, AAAA-MM
+  feita_em?: string | null; // data e hora da compra em Brasília, ou só a data
+}
+/** O total que o usuário leu no app do banco, com o momento ("AAAA-MM-DD HH:MM"). */
+export interface FaturaInformada { mes: string; valor: number; visto_em: string }
+/** O que só a fatura aberta usa, deste cartão. */
+export interface SobreAAberta {
+  aCaminho?: { dia: string; soma: number }[]; // os aumentos do limite que os lançamentos não explicam
+  informadas?: FaturaInformada[];
 }
 interface Ciclo {
   vencimento: string;
@@ -149,6 +162,8 @@ function ciclosDoCartao(faturas: FaturaDoBanco[], vencimentoDoCartao: string | n
  * primeiro que fecha no dia dele ou depois; no banco em que o dia do fechamento abre o ciclo seguinte, no primeiro que fecha depois dele. O
  * "dia dele" é o que o adaptador diz (`diaNaFatura`), senão a data.
  * A fatura fechada de um cartão que liga os lançamentos a ela tem só os ligados: o total do banco bate com eles.
+ * Aberta (o ciclo já abriu e o banco não mandou o total): vale o que já está nela, ou o total informado mais as compras feitas depois dele. A
+ * média das últimas e as recorrentes que ainda vêm são só referência. O ciclo que ainda não abriu é estimado.
  */
 export function faturasDoCartao(
   cartao: { id: string; nome: string; vencimento: string | null; banco: string | null },
@@ -156,7 +171,7 @@ export function faturasDoCartao(
   lancados: LancadoNoCartao[],
   futuras: Prevista[], // parcelas que o banco ainda não mandou, deste cartão
   recorrentes: Recorrente[], // todas: as cobranças de qualquer uma não são "outras compras"
-  mes: string, hoje: string, dadosAte: string,
+  mes: string, hoje: string, dadosAte: string, { aCaminho = [], informadas = [] }: SobreAAberta = {},
 ): CompromissoFatura[] {
   const mesAtual = hoje.slice(0, 7);
   const primeiro = lancados.reduce<string | null>((m, l) => (m === null || l.data < m ? l.data : m), null);
@@ -172,6 +187,29 @@ export function faturasDoCartao(
   // o corte do adaptador foi conferido só em compras: crédito e pagamento ficam pela data
   const naFatura = diaNaFatura(cartao.banco), dia = (l: LancadoNoCartao) => (l.valor < 0 ? naFatura(l.data, l.momento) : l.data);
   const lancadosPorId = new Map(lancados.map((l) => [l.id, l]));
+  const porData = (data: string) => ciclos.findIndex((c, i) => i > 0 && entre(data, ciclos[i - 1].fechamento, c.fechamento));
+  const daFatura = new Map(ciclos.flatMap((c, i) => (c.fatura ? [[c.fatura.id, i] as const] : [])));
+  const adiadas = comprasAdiadas(cartao.banco, lancados.map((l) => ({ id: l.id, conta_id: cartao.id, dia: l.data, valor_centavos: l.valor, descricao_original: l.original ?? l.descricao, total_parcelas: l.total_parcelas })));
+  const creditoDaVolta = new Map(adiadas.flatMap((a) => (a.volta ? [[a.volta, lancadosPorId.get(a.credito)!] as const] : [])));
+  /**
+   * Em que ciclo está o lançamento (−1 = nenhum destes). Sem a ligação do banco, duas datas não servem: a da compra adiada que voltou é do dia do
+   * crédito, e ela é da fatura seguinte; a da parcela que o app datou pelo dia da compra não sabe do corte, e cada fatura tem uma só da compra.
+   */
+  const cicloDe = (l: LancadoNoCartao): number => {
+    const ligado = l.fatura_id ? daFatura.get(l.fatura_id) : undefined;
+    if (ligado !== undefined) return ligado;
+    const previsto = faturaPrevista(cartao.banco, l.status, l.previsao), noPrevisto = previsto ? ciclos.findIndex((c) => c.vencimento.startsWith(previsto)) : -1;
+    if (noPrevisto > 0) return noPrevisto;
+    const credito = creditoDaVolta.get(l.id);
+    if (credito) return seguinteA(cicloDe(credito), 1);
+    if (l.parcela !== null && l.parcela > 1 && l.compra && dataDaParcela(cartao.banco)) {
+      const primeira = lancados.find((p) => p.parcela === 1 && p.total_parcelas === l.total_parcelas && p.compra === l.compra && Math.abs(p.valor - l.valor) <= l.total_parcelas!);
+      if (primeira) return seguinteA(cicloDe(primeira), l.parcela - 1);
+    }
+    return porData(dia(l));
+  };
+  const seguinteA = (i: number, n: number) => (i < 0 ? -1 : i + n);
+  const cicloPorId = new Map(lancados.map((l) => [l.id, cicloDe(l)]));
   const recorrenteDe = new Map(recorrentes.filter((r) => r.status !== "ignorada").flatMap((r) => r.cobrancas.map((c) => [c.id, r] as const)));
   const doCartao = recorrentes.filter((r) => r.cartao && r.conta_id === cartao.id && deveCobrar(r));
 
@@ -185,12 +223,17 @@ export function faturasDoCartao(
 
     // o que está (ou vai estar) nela
     const dela = lancados.filter((l) => !l.pagamento &&
-      (l.fatura_id && conhecidas.has(l.fatura_id) ? l.fatura_id === c.fatura?.id : (!liga || !fechada) && entre(dia(l), anterior.fechamento, c.fechamento)));
+      cicloPorId.get(l.id) === i && ((l.fatura_id && conhecidas.has(l.fatura_id)) || !liga || !fechada));
+    // uma por fatura, contando da última que veio: pela data, duas da mesma compra poderiam cair no mesmo ciclo
     const previstasDela = fechada ? [] : futuras.flatMap((p) => {
-      const u = lancadosPorId.get(p.ultima)!, data = diaEm(p.mes, u.data);
-      if (!entre(naFatura(data, null), anterior.fechamento, c.fechamento)) return [];
-      const n = futuras.filter((x) => x.ultima === p.ultima && x.mes <= p.mes).length; // a k-ésima prevista da compra
-      return [{ descricao: semParcela(u.descricao), parcela: u.parcela! + n, total: u.total_parcelas!, valor: p.valor, prevista: true }];
+      const u = lancadosPorId.get(p.ultima)!, n = p.parcela - u.parcela!;
+      const daUltima = u.fatura_id && conhecidas.has(u.fatura_id) || dataDaParcela(cartao.banco) ? cicloPorId.get(u.id)!
+        : porData(naFatura(diaEm(somarMes(p.mes, -n), u.data), null)); // a última pode ter vindo com a data da compra
+      return seguinteA(daUltima, n) === i ? [{ descricao: semParcela(u.descricao), parcela: p.parcela, total: u.total_parcelas!, valor: p.valor, prevista: true }] : [];
+    });
+    const adiadasDela = fechada ? [] : adiadas.flatMap((a) => {
+      const compra = lancadosPorId.get(a.compra)!;
+      return !a.volta && seguinteA(cicloPorId.get(a.credito)!, 1) === i ? [{ descricao: compra.descricao, valor: -compra.valor }] : [];
     });
     const lancadasRec = new Map<Recorrente, number>();
     for (const l of dela) {
@@ -211,10 +254,15 @@ export function faturasDoCartao(
     ];
     const resto = dela.filter((l) => (l.total_parcelas ?? 0) <= 1 && !recorrenteDe.has(l.id));
     const outras = { valor: -somar(resto.map((l) => l.valor)), qtd: resto.length };
-    const comprometido = somar(recorrentesDela.map((r) => r.valor)) + somar(parcelas.map((p) => p.valor)) + outras.valor;
+    const hojeNela = naFatura(hoje, null);
+    const aberta = !fechada && mes >= mesAtual && (seguinteNoFechamento ? hojeNela >= anterior.fechamento : hojeNela > anterior.fechamento);
+    const aCaminhoDela = aberta ? aCaminho.filter((a) => a.soma > 0 && porData(naFatura(a.dia, null)) === i) : [];
+    const aVirDela = somar(aVir.map((r) => r.valor));
+    const comprometido = somar([...recorrentesDela, ...parcelas, ...adiadasDela].map((x) => x.valor)) + outras.valor + somar(aCaminhoDela.map((a) => a.soma)) - (aberta ? aVirDela : 0);
 
-    const linha = { tipo: "fatura" as const, manual: false, nome: cartao.nome, conta_id: cartao.id, dia: c.vencimento, fechamento: c.fechamento, pago, pago_em, comprometido,
-      recorrentes: recorrentesDela, parcelas, outras, estimada: false, sem_fatura: c.fatura?.total == null, foi_para: null };
+    const linha = { tipo: "fatura" as const, manual: false, nome: cartao.nome, conta_id: cartao.id, dia: c.vencimento, abertura: anterior.fechamento, fechamento: c.fechamento, pago, pago_em, comprometido,
+      recorrentes: recorrentesDela, parcelas, outras, adiadas: adiadasDela, a_caminho: somar(aCaminhoDela.map((a) => a.soma)),
+      estimada: false, ate_agora: false, referencia: null, informada: null, sem_fatura: c.fatura?.total == null, foi_para: null };
     const vencida = c.vencimento < dadosAte;
     const total = c.fatura?.total ?? null;
     if (total !== null) {
@@ -226,11 +274,23 @@ export function faturasDoCartao(
       // saldo credor não abate as outras contas: é nada a pagar
       return [{ ...linha, valor: Math.max(0, total), foi_para: levou, situacao: quitada ? "paga" : levou ? "nao_paga" : vencida ? "atrasada" : "a_pagar" }];
     }
-    if (pago > 0) return [{ ...linha, valor: pago, situacao: "paga" }]; // sem o total do banco, vale o que foi pago
+    const lida = aberta ? informadas.find((x) => x.mes === mes) : undefined;
+    if (pago > 0 && !lida) return [{ ...linha, valor: pago, situacao: "paga" }]; // sem o total do banco, vale o que foi pago
     if (mes < mesAtual) return []; // mês que passou nunca tem estimativa
     const ultimas = faturas.filter((f) => f.total !== null && f.vencimento < c.vencimento).slice(-3);
     const recente = (ultimas.at(-1)?.vencimento ?? "") >= `${somarMes(mesAtual, -MESES_DA_MEDIA)}-01`;
     const media = recente ? Math.round(somar(ultimas.map((f) => f.total)) / ultimas.length) : 0;
+    if (aberta) {
+      if (comprometido <= 0 && !media && !aVirDela && !lida) return [];
+      const base = { ...linha, ate_agora: true, referencia: { media: media || null, recorrentes: aVirDela } };
+      if (!lida) return [{ ...base, valor: Math.max(0, comprometido), situacao: vencida ? "atrasada" : "a_pagar" }];
+      // só compra feita depois (a parcela é de compra de antes). Com só o dia, a do próprio dia já estava no total: na dúvida, soma a menos
+      const depois = -somar(dela.filter((l) => l.valor < 0 && (l.parcela ?? 1) <= 1 && !creditoDaVolta.has(l.id) && (l.feita_em ?? l.data) > lida.visto_em).map((l) => l.valor))
+        + somar(aCaminhoDela.filter((a) => a.dia > lida.visto_em).map((a) => a.soma));
+      const valor = lida.valor + depois;
+      return [{ ...base, valor, informada: { valor: lida.valor, visto_em: lida.visto_em, depois, falta_explicar: valor - comprometido },
+        situacao: pago >= valor - RUIDO ? "paga" : vencida ? "atrasada" : "a_pagar" }];
+    }
     const valor = Math.max(media, comprometido);
     if (valor <= 0) return []; // nada no ciclo e nada para comparar: não há o que estimar
     return [{ ...linha, estimada: true, valor, situacao: vencida ? "atrasada" : "a_pagar" }];
@@ -283,8 +343,8 @@ export function faturaManual(
   const resto = dela.filter((l) => (l.total_parcelas ?? 0) <= 1);
   const outras = { valor: -somar(resto.map((l) => l.valor)), qtd: resto.length };
   const comprometido = somar(parcelas.map((p) => p.valor)) + outras.valor;
-  const linha = { tipo: "fatura" as const, manual: true, nome: k.nome, conta_id: k.id, dia: vencimento, fechamento: de, pago, pago_em, comprometido,
-    recorrentes: [], parcelas, outras, estimada: false, sem_fatura: false, foi_para: null };
+  const linha = { tipo: "fatura" as const, manual: true, nome: k.nome, conta_id: k.id, dia: vencimento, abertura: fechamentoManual(k, somarMes(mes, -1)), fechamento: de, pago, pago_em, comprometido,
+    recorrentes: [], parcelas, outras, adiadas: [], a_caminho: 0, estimada: false, ate_agora: false, referencia: null, informada: null, sem_fatura: false, foi_para: null };
   const vencida = vencimento < dadosAte;
   const valor = valores.get(mes);
   if (valor !== undefined) return [{ ...linha, valor, situacao: pago >= valor - RUIDO ? "paga" : vencida ? "atrasada" : "a_pagar" }];
@@ -365,11 +425,16 @@ export function compromissosDoMes(mes: string, hoje: string, recorrentes = lista
   const lancados = db.prepare(
     `SELECT l.id, l.conta_id, l.data, l.valor_centavos AS valor, l.fatura_id, cat.nome IS 'Pagamento de fatura' AS pagamento,
             COALESCE(l.descricao, l.descricao_original, '') AS descricao, l.parcela, l.total_parcelas,
-            json_extract(l.bruto, '$.date') AS momento
-     FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id LEFT JOIN categorias cat ON cat.id = l.categoria_id
+            json_extract(l.bruto, '$.date') AS momento, l.descricao_original AS original, substr(json_extract(l.bruto, '$.creditCardMetadata.purchaseDate'), 1, 10) AS compra,
+            COALESCE(json_extract(l.bruto, '$.creditCardMetadata.transactionDateTime'), json_extract(l.bruto, '$.creditCardMetadata.purchaseDate'), json_extract(l.bruto, '$.date')) AS compra_utc,
+            l.status, json_extract(l.bruto, '$.creditCardMetadata.billForecastDate') AS previsao,
+            CASE WHEN an.id IS NOT NULL THEN l.data || COALESCE(' ' || an.hora, '') END AS compra_antecipada
+     FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id LEFT JOIN categorias cat ON cat.id = l.categoria_id LEFT JOIN antecipados an ON an.id = l.id
      WHERE ct.tipo = 'CREDIT' AND ct.pessoa = 'PF' AND ct.oculta = 0 AND l.status IS NOT 'REMOVIDO' ORDER BY l.data`,
-  ).all() as unknown as (LancadoNoCartao & { conta_id: string })[]; // ignorado entra: continua na fatura
-  const futuras = previstas(hoje);
+  ).all() as unknown as (LancadoNoCartao & { conta_id: string; compra_utc: string | null; compra_antecipada: string | null })[]; // ignorado entra: continua na fatura
+  const futuras = previstas(hoje, "0000-00"); // também as que já deviam ter vindo: a fatura aberta as tem
+  const aCaminho = comprasACaminhoDosCartoes(hoje);
+  const informadas = db.prepare("SELECT conta_id, mes, valor_centavos AS valor, visto_em FROM faturas_informadas").all() as unknown as (FaturaInformada & { conta_id: string })[];
   const manuais = db.prepare(
     `SELECT id, COALESCE(apelido, nome) AS nome, dia_vencimento, dia_fechamento, comeca_em, texto_pagamento FROM contas
      WHERE item_id IS NULL AND tipo = 'CREDIT' AND pessoa = 'PF' AND oculta = 0 AND dia_vencimento IS NOT NULL`,
@@ -394,8 +459,10 @@ export function compromissosDoMes(mes: string, hoje: string, recorrentes = lista
   const linhas: Compromisso[] = [
     ...linhasDeManuais(cadastros, donos, marcas, mes, dadosAte),
     ...linhasDeRecorrentes(recorrentes, mes, hoje, dadosAte, pegos, todosManuais),
-    ...cartoes.flatMap((c) => faturasDoCartao(c, faturas.filter((f) => f.conta_id === c.id), lancados.filter((l) => l.conta_id === c.id),
-      futuras.filter((p) => p.conta_id === c.id), recorrentes, mes, hoje, dadosAte)),
+    ...cartoes.flatMap((c) => faturasDoCartao(c, faturas.filter((f) => f.conta_id === c.id), 
+      lancados.filter((l) => l.conta_id === c.id).map((l) => ({ ...l, feita_em: l.compra_antecipada ?? compraEm(l.compra_utc, c.banco) })),
+      futuras.filter((p) => p.conta_id === c.id), recorrentes, mes, hoje, dadosAte,
+      { aCaminho: aCaminho.find((k) => k.conta_id === c.id)?.aumentos ?? [], informadas: informadas.filter((x) => x.conta_id === c.id) })),
     ...manuais.flatMap((k) => faturaManual(k, new Map(valoresManuais.filter((v) => v.conta_id === k.id).map((v) => [v.mes, v.valor])),
       lancadosManuais.filter((l) => l.conta_id === k.id), pagamentosManuais, mes, hoje, dadosAte)),
   ];

@@ -360,6 +360,16 @@ export const MIGRACOES: string[] = [
   );
   CREATE INDEX idx_separados_oficial ON antecipados_separados(oficial_id);
   `,
+  // o total da fatura aberta de um cartão conectado, lido no app do banco (compromissos.ts). Vale até o banco mandar o da fechada
+  `
+  CREATE TABLE faturas_informadas (
+    conta_id       TEXT NOT NULL REFERENCES contas(id) ON DELETE CASCADE,
+    mes            TEXT NOT NULL,                             -- AAAA-MM do vencimento
+    valor_centavos INTEGER NOT NULL CHECK (valor_centavos >= 0),
+    visto_em       TEXT NOT NULL,                             -- AAAA-MM-DD HH:MM, local: compra de antes disso já está no valor
+    PRIMARY KEY (conta_id, mes)
+  );
+  `,
 ];
 
 const COPIAS = 14; // de cada tipo

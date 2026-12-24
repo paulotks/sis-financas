@@ -5,7 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { criarServidor } from "./mcp.js";
 import { z, ZodError } from "zod";
 import { candidatosPara, compromissosDoAno, compromissosDoMes, lerCadastros, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
-import { copiaDoDia, db, migrar, simplificar, transacao } from "./db.js";
+import { agora, copiaDoDia, db, migrar, simplificar, transacao } from "./db.js";
 import { env } from "./env.js";
 import { aceitaAntecipado, compraEm } from "./adaptadores.js";
 import { conciliar, DIAS_ATRASADO, jaLancadas, juntar, LIVRE, separar, type Compra } from "./antecipados.js";
@@ -25,7 +25,7 @@ import {
 } from "./totais.js";
 import { carregarRegras, limparCacheCategorias, NOMES_FIXOS, previaDaRegra, PRIORIDADE_PADRAO, reaplicarRegras, regraIgual } from "./categorizar.js";
 import type {
-  Analises, AntecipadosAbertos, AntecipadosLancados, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
+  Analises, AntecipadosAbertos, AntecipadosLancados, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, CompromissoFatura, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Investimento, Lancamento, LancamentoEditado, ListaLancamentos, Meta,
   MetaLinha, Metas, Ok, Orcamento, Patrimonio, PreviaRegra, Recorrente, Regra, RegraCriada, RegraLinha, ResultadoSync, Resumo, Ritmo, Sincronizacao,
   TotaisLancamentos,
 } from "./tipos.js";
@@ -884,6 +884,35 @@ app.get("/api/compromissos/manuais/:id/candidatos", async (req): Promise<Candida
   const hoje = diaDeHoje(), k = compromissoOu404(idDoCompromisso(req.params));
   const { mes } = z.object({ mes: z.string().regex(mesRe).default(hoje.slice(0, 7)) }).parse(req.query);
   return candidatosPara(k, mes, hoje);
+});
+
+/** A linha da fatura aberta de um cartão conectado PF que vence no mês; as outras não têm o que informar. */
+function faturaAberta(conta: string, mes: string): CompromissoFatura {
+  const l = compromissosDoMes(mes, diaDeHoje()).linhas.find((x) => x.tipo === "fatura" && x.conta_id === conta && x.ate_agora);
+  if (!l) throw erro400(`não há fatura aberta desse cartão com vencimento em ${mes}: o valor informado é só para a que o banco ainda não mandou`);
+  return l as CompromissoFatura;
+}
+const faturaDoPedido = (params: unknown) => z.object({ conta: uuid, mes: z.string().regex(mesRe).refine((m) => m <= "2100-12", "o mês vai até 2100") }).parse(params);
+/** O total da fatura aberta que o Paulo leu no app do banco; repetir troca. Sem `visto_em`, é o de agora. Deixa de valer quando o banco manda o total. */
+app.put("/api/compromissos/faturas/:conta/:mes", async (req): Promise<CompromissoFatura> => {
+  const { conta, mes } = faturaDoPedido(req.params);
+  const d = z.object({
+    valor: z.number().int().positive().max(1e11),
+    visto_em: z.string().regex(/^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d$/, "use AAAA-MM-DD HH:MM").refine((v) => dataValida.safeParse(v.slice(0, 10)).success, "dia que não existe").optional(),
+  }).strict().parse(req.body);
+  const aberta = faturaAberta(conta, mes), agoraMesmo = agora().slice(0, 16), visto_em = d.visto_em ?? agoraMesmo;
+  if (visto_em > agoraMesmo) throw erro400("o valor não pode ter sido visto no futuro");
+  if (visto_em.slice(0, 10) < aberta.abertura) throw erro400(`essa fatura só abriu em ${aberta.abertura}: o valor visto antes é de outra`);
+  db.prepare(
+    `INSERT INTO faturas_informadas (conta_id, mes, valor_centavos, visto_em) VALUES (?,?,?,?)
+     ON CONFLICT (conta_id, mes) DO UPDATE SET valor_centavos = excluded.valor_centavos, visto_em = excluded.visto_em`,
+  ).run(conta, mes, d.valor, visto_em);
+  return faturaAberta(conta, mes);
+});
+app.delete("/api/compromissos/faturas/:conta/:mes", async (req): Promise<Ok> => {
+  const { conta, mes } = faturaDoPedido(req.params);
+  db.prepare("DELETE FROM faturas_informadas WHERE conta_id = ? AND mes = ?").run(conta, mes);
+  return { ok: true };
 });
 
 // ---------------- compras a caminho: a resposta sobre um aumento do limite (a conta fica em a-caminho.ts) ----------------

@@ -1,7 +1,7 @@
 /**
  * O que o banco não mandou (regras em docs/specs/avisos.md). É aviso: nada daqui soma em gasto, projeção, nível, orçamento ou patrimônio.
  */
-import { horaLocal, totalDaFatura } from "./adaptadores.js";
+import { comprasAdiadas, horaLocal, totalDaFatura } from "./adaptadores.js";
 import { comprasACaminhoDosCartoes } from "./a-caminho.js";
 import { db } from "./db.js";
 import { somarMes } from "./ritmo.js";
@@ -26,18 +26,19 @@ export interface Prevista {
   ultima: string; // id da última parcela vista
   mes: string;
   valor: number;
+  parcela: number; // o número dela na compra
 }
 
 /**
- * Há cartão que só manda a parcela quando ela cai. Projeta as que faltam, depois do mês atual, a partir da última vista; se a compra já tem
- * parcela com data futura, o banco manda as futuras e não há o que prever.
+ * Há cartão que só manda a parcela quando ela cai (ou só depois que a fatura fecha). Projeta as que faltam a partir da última vista, de `desde`
+ * em diante (sem ele, depois do mês atual); se a compra já tem parcela com data futura, o banco manda as futuras e não há o que prever.
  * Mesma compra: o dia (a hora só vem certa na 1ª parcela) e o valor com folga (a 1ª leva o resto da divisão). A descrição não serve: muda
  * quando o lançamento é confirmado.
  * ponytail: duas compras iguais no mesmo dia viram uma (prevê a menos), e a estornada segue prevista até a última; cruzar com o crédito se
  * aparecer caso.
  */
-export function parcelasPrevistas(parcelas: Parcela[], hoje: string): Prevista[] {
-  const mesAtual = hoje.slice(0, 7);
+export function parcelasPrevistas(parcelas: Parcela[], hoje: string, desde?: string): Prevista[] {
+  const mesAtual = hoje.slice(0, 7), de = desde ?? somarMes(mesAtual, 1);
   const compras: Parcela[][] = [];
   for (const p of parcelas) {
     const mesma = compras.find(([c]) =>
@@ -50,13 +51,13 @@ export function parcelasPrevistas(parcelas: Parcela[], hoje: string): Prevista[]
     // há banco em que a 2ª parcela vem com a data da compra: o mês não pode ficar para trás
     const base = [u.data.slice(0, 7), somarMes(u.compra.slice(0, 7), u.parcela - 1)].sort()[1];
     if (compra.some((p) => p.data > hoje) || base < somarMes(mesAtual, -MESES_PARADA)) return [];
-    return Array.from({ length: u.total - u.parcela }, (_, i) => ({ conta_id: u.conta_id, ultima: u.id, mes: somarMes(base, i + 1), valor: u.valor }))
-      .filter((p) => p.mes > mesAtual);
+    return Array.from({ length: u.total - u.parcela }, (_, i) => ({ conta_id: u.conta_id, ultima: u.id, mes: somarMes(base, i + 1), valor: u.valor, parcela: u.parcela + i + 1 }))
+      .filter((p) => p.mes >= de);
   });
 }
 
 /** De todos os cartões. Quem usa escolhe o que conta: o limite conta até o lançamento ignorado. */
-export const previstas = (hoje: string) =>
+export const previstas = (hoje: string, desde?: string) =>
   parcelasPrevistas(
     (db.prepare(
       `SELECT l.id, l.conta_id, l.data, -l.valor_centavos AS valor, l.parcela, l.total_parcelas AS total,
@@ -68,7 +69,7 @@ export const previstas = (hoje: string) =>
        ORDER BY l.data`,
     ).all(hoje) as unknown as (Parcela & { compra_local: string; banco: string | null })[])
       .map(({ compra_local, banco, ...p }) => ({ ...p, compra: horaLocal(banco) ? compra_local : p.compra })),
-    hoje,
+    hoje, desde,
   );
 
 // ---------------- faturas (só comparam; quem lê a base é faltasDosCartoes) ----------------
@@ -138,16 +139,17 @@ export const pagamentosSemFatura = (faturas: Fatura[], lancados: Lancado[], hoje
 /**
  * O que o limite usado já conta e os lançamentos ainda não. É teto: a compra parcelada pesa inteira no limite. A última fatura também ocupa
  * limite até ser paga, com o total do banco (o que faltar nela é assunto de faturasQueNaoFecham).
+ * `conhecidos` = as parcelas previstas e a compra adiada que ainda não voltou (o limite a tem, o crédito a tirou da fatura e ela já é gasto).
  * Não usa `payments` da fatura: a documentação diz que são os da anterior; nos dados são os da própria, às vezes com estorno junto.
  */
-export function naoApareceu(limiteUsado: number, faturas: Fatura[], lancados: Lancado[], previstas: number) {
+export function naoApareceu(limiteUsado: number, faturas: Fatura[], lancados: Lancado[], conhecidos: number) {
   const ultima = faturas.at(-1), conhecidas = new Set(faturas.map((f) => f.id));
   const depois = (l: Lancado) => l.data > (ultima?.fechamento ?? "");
   const compras = lancados.filter((l) => !l.pagamento);
   const semFatura = compras.filter((l) => l.fatura_id === null || (!conhecidas.has(l.fatura_id) && depois(l))); // ou de fatura que ainda não veio
   const pago = soma(lancados.filter((l) => l.pagamento && l.valor > 0 && depois(l)).map((l) => l.valor));
   const total = ultima ? (ultima.total ?? -soma(compras.filter((l) => l.fatura_id === ultima.id).map((l) => l.valor))) : 0;
-  const falta = limiteUsado + soma(semFatura.map((l) => l.valor)) - Math.max(0, total - pago) - previstas;
+  const falta = limiteUsado + soma(semFatura.map((l) => l.valor)) - Math.max(0, total - pago) - conhecidos;
   return falta > RUIDO ? falta : 0;
 }
 
@@ -163,18 +165,22 @@ export function faltasDosCartoes(hoje: string): Map<string, Faltas> {
      FROM faturas WHERE vencimento IS NOT NULL ORDER BY vencimento`,
   ).all() as unknown as DaConta<Fatura>[];
   const lancados = db.prepare(
-    `SELECT l.conta_id, l.data, l.valor_centavos AS valor, l.fatura_id, cat.nome IS 'Pagamento de fatura' AS pagamento
+    `SELECT l.id, l.conta_id, l.data, l.valor_centavos AS valor, l.fatura_id, cat.nome IS 'Pagamento de fatura' AS pagamento, l.descricao_original, l.total_parcelas
      FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id LEFT JOIN categorias cat ON cat.id = l.categoria_id
      WHERE ct.tipo = 'CREDIT' AND l.status IS NOT 'REMOVIDO'`,
-  ).all() as unknown as DaConta<Lancado>[];
+  ).all() as unknown as DaConta<Lancado & { id: string; descricao_original: string | null; total_parcelas: number | null }>[];
   const futuras = previstas(hoje);
   // o que já aparece como compra a caminho (somado, à espera de resposta ou "não é compra") sai daqui: é o mesmo dinheiro
   const aCaminho = new Map(comprasACaminhoDosCartoes(hoje).map((c) => [c.conta_id, soma((c.aumentos ?? []).map((a) => a.valor))]));
   const semACaminho = (id: string, falta: number) => (falta - (aCaminho.get(id) ?? 0) > RUIDO ? falta - (aCaminho.get(id) ?? 0) : 0);
   return new Map(cartoes.map((c) => {
     const minhas = faturas.filter((f) => f.conta_id === c.id), meus = lancados.filter((l) => l.conta_id === c.id);
+    // adiada na última fatura ou na aberta: a de antes já está no total da última, tenha ou não chegado
+    const adiadas = comprasAdiadas(c.banco, meus.map((l) => ({ ...l, dia: l.data, valor_centavos: l.valor }))).filter((a) => !a.volta).map((a) => meus.find((l) => l.id === a.credito)!)
+      .filter((l) => l.fatura_id === null || !minhas.slice(0, -1).some((f) => f.id === l.fatura_id));
+    const conhecidos = soma([...futuras.filter((p) => p.conta_id === c.id), ...adiadas].map((x) => x.valor));
     return [c.id, {
-      nao_apareceu: c.saldo !== null && c.saldo_novo ? semACaminho(c.id, naoApareceu(c.saldo, minhas, meus, soma(futuras.filter((p) => p.conta_id === c.id).map((p) => p.valor)))) : null,
+      nao_apareceu: c.saldo !== null && c.saldo_novo ? semACaminho(c.id, naoApareceu(c.saldo, minhas, meus, conhecidos)) : null,
       faturas: faturasQueNaoFecham(c.banco, minhas, meus, hoje),
       sem_fatura: pagamentosSemFatura(minhas, meus, hoje),
     }];

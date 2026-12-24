@@ -1,6 +1,6 @@
 // Chamadas da API local. Valores sempre em centavos (saída negativa).
 // O formato das respostas é o da própria API (api/src/tipos.ts): campo renomeado lá vira erro de tipo aqui.
-import type { Analises, AntecipadosLancados, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Lancamento, LancamentoEditado } from "../../../api/src/tipos";
+import type { Analises, AntecipadosLancados, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, CompromissoFatura, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Lancamento, LancamentoEditado } from "../../../api/src/tipos";
 import type { ListaLancamentos, Meta, Metas, Ok, Orcamento, Parcelada, Patrimonio, Posicao, PreviaRegra, Recorrente, Regra, RegraCriada } from "../../../api/src/tipos";
 import type { ResultadoSync, Resumo, Ritmo, Sentido, Sincronizacao, TotaisLancamentos } from "../../../api/src/tipos";
 export type * from "../../../api/src/tipos";
@@ -164,6 +164,8 @@ export const api = {
   editarCompromisso: (id: number, d: EdicaoCompromisso) => req<CompromissoCadastrado>("PATCH", `/api/compromissos/manuais/${id}`, d),
   apagarCompromisso: (id: number) => req<Ok>("DELETE", `/api/compromissos/manuais/${id}`),
   marcarCompromisso: (id: number, mes: string, pago: boolean) => req<Ok>("PUT", `/api/compromissos/manuais/${id}/pago`, { mes, pago }),
+  informarFatura: (conta: string, mes: string, d: { valor: number; visto_em?: string }) => req<CompromissoFatura>("PUT", `/api/compromissos/faturas/${conta}/${mes}`, d),
+  apagarFaturaInformada: (conta: string, mes: string) => req<Ok>("DELETE", `/api/compromissos/faturas/${conta}/${mes}`),
   candidatos: (id: number, mes: string) => req<CandidatosAPagamento>("GET", `/api/compromissos/manuais/${id}/candidatos${qs({ mes })}`),
 
   analises: (mes: string) => req<Analises>("GET", `/api/analises${qs({ mes })}`),
