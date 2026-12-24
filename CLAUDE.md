@@ -84,6 +84,7 @@ web/src/
 - **Antecipado** (item 92): o MCP lança (várias; uma inválida derruba todas, a igual ou parecida com uma já lançada volta sem gravar e só entra, depois do ok, com os ids de **todas** as parecidas em `outra_compra`: não troque por um `true`, a IA o usaria sem perguntar), edita e apaga em duas etapas, como no manual. **Juntar e separar ficam só na tela.**
 - Recorrente: o MCP só **propõe** (`propor_recorrente`, coluna `proposta`); nada muda até o Paulo aceitar na tela. Nunca ligue o MCP ao `PUT /api/recorrentes`.
 - Compra a caminho: o MCP só diz quais são as parceladas, com o resto à vista (`responder_compra_a_caminho`); "não é compra" e desfazer ficam na tela, e a API recusa o MCP por cima de "não é compra" (`pelo_mcp`).
+- Total da fatura aberta: o MCP informa, troca e apaga (`informar_fatura`; não muda gasto, e o banco vale mais ao fechar).
 - Conta à mão (Contas do mês): o MCP cria e edita (`definir_compromisso`) e marca ou desfaz o pago (`marcar_compromisso_pago`); **não apaga** (o teste confere).
 - `criar_regra` exige o `total_previsto` da prévia (quantos mudam de categoria: depende da categoria, e sai do mesmo `calcular` da gravação) e não troca regra existente sem `substituir`. Não afrouxe: uma regra recategoriza o histórico inteiro, e o Cowork gravou sem pedir confirmação (não conte com ela como trava).
 - **O MCP acompanha o sistema sempre**: tela ou dado novo entra no MCP no mesmo lote (menos o que está proibido acima). Mudou uma convenção de dados? Atualize também `CONVENCOES` em `mcp.ts` (é o que o Claude do conector sabe).
@@ -131,7 +132,7 @@ web/src/
   mês em que o dinheiro sai), **nunca soma** em Resumo, Orçamento, alarme, Análises, metas ou patrimônio, e não muda categoria nem lançamento
   (exceção: o valor da fatura do cartão manual, digitado aqui, refaz o resto, que soma). Linha =
   conta à mão, recorrente que sai de conta (a do cartão está na fatura; ignorada nunca) ou a fatura de um cartão (conectado ou manual). Valor da fatura = o **total do banco** (o que ele cobra, já com o
-  que ficou da anterior; `totalDaFatura` é só do aviso 70); sem o total, estimada. Pago = Pagamento de fatura positivo no lado do cartão, pela
+  que ficou da anterior; `totalDaFatura` é só do aviso 70); sem o total, a aberta vale o que já está nela e a que ainda não abriu é estimada. Pago = Pagamento de fatura positivo no lado do cartão, pela
   **janela de datas** (do fechamento dela ao da seguinte), nunca pelo `fatura_id`. Atrasada = vencimento antes de `ultimoDiaComDado`. Não paga com
   a seguinte já fechada = "foi para a fatura seguinte". O dia do fechamento é do próprio ciclo, menos no banco com `fechamentoAbreOSeguinte`; o dia da compra (saída) é o do adaptador (`diaNaFatura`: no Nubank, a véspera do fechamento pela data de Brasília já é da seguinte), senão a `data`.
   A única ação que mexe em total é Confirmar/Ignorar sugestão, o mesmo `PUT /api/recorrentes` da página Recorrentes.
@@ -144,6 +145,11 @@ web/src/
   **Aba Ano:** cada coluna é a aba Mês daquele mês, pela mesma função (nunca refaça a regra na grade). Rodapé: o mês que passou pelo pago e pela
   renda que entrou, do atual em diante pelo esperado; a fatura que foi para a seguinte conta só o que foi pago dela (o resto está na seguinte).
   Antes do início da análise, o mês que passou fica sem livre (renda incompleta). Ano até 2100.
+- **Fatura aberta** (item 96, `docs/specs/fatura-aberta.md`): cartão conectado, ciclo que já abriu, sem o total do banco (`ate_agora`). Vale lançado + parcela do ciclo que o banco não mandou +
+  compra adiada que volta nela + a caminho do ciclo. Média e recorrentes que ainda vêm são **só referência**. Parcela vai por ciclo, **uma por fatura**, contando da
+  última vista, nunca pela data. `previstas(hoje)` continua só com os meses depois do atual; só a fatura pede as atrasadas (`desde`).
+  **Total informado** (`faturas_informadas`): substitui o cálculo e soma só compra feita depois de `visto_em`; na dúvida, a menos. O total do banco vale mais.
+  **Compra adiada** (peça `comprasAdiadas`): a compra é gasto uma vez, no mês dela; crédito e nova cobrança saem do resumo juntos ou nenhum. Sem par certo, nada muda.
 - **Tipo de loja** (item 82): `lancamentos.mcc` vem de `creditCardMetadata.payeeMCC` (só cartão); o nome sai de `mcc.ts` na API (`tipo_de_loja`).
   Final do cartão e hora da compra (`cartao_final`, `compra_em` em Brasília, "AAAA-MM-DD HH:MM" ou só a data; UTC, menos no banco com `horaLocal`) são lidos do `bruto` no `SELECT_LANC`, sem coluna.
   Nada disso entra em categoria nem em total.

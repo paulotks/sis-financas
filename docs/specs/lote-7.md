@@ -58,7 +58,7 @@ as cobranças da série (`id`, `data`, `valor`, já com as de data futura). `sit
 - **Série que trocou de meio de pagamento** (o detector junta cobranças de contas diferentes com o mesmo nome; achado da revisão): o passado vale
   cobrança a cobrança, e a feita no cartão fica na fatura; o que vem segue a conta da última cobrança. A mesma cobrança nunca aparece duas vezes.
 
-**Linha de fatura** (cartão PF conectado):
+**Linha de fatura** (cartão PF conectado). A aberta mudou no item 96 ([fatura-aberta](fatura-aberta.md)): vale o que já está nela; a estimativa abaixo ficou para a que ainda não abriu.
 - A fatura que vence em M (`faturas.vencimento`). Valor = **o total do banco**, que é o que ele cobra (decidido em 2026-11-26, depois da conferência
   abaixo). O total traduzido (`totalDaFatura`) fica só no aviso 70: no Cartão B da [validação](../validacao-dados.md) ele só bate com a cobrança quando a
   anterior foi paga; quando não foi, o banco cobra o total, com o que ficou da anterior e os juros, e o traduzido daria só a parte nova.

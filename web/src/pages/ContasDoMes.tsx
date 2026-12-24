@@ -221,7 +221,7 @@ function Mes() {
                         {l.tipo === "recorrente" && l.sugestao && <>{acao(l, "confirmada", "Confirmar")}{acao(l, "ignorada", "Ignorar")}</>}
                         {l.tipo === "fatura" && (
                           <button className="botao secundario" aria-expanded={aberta === id} aria-label={`O que tem na fatura ${l.nome}`} onClick={() => setAberta(aberta === id ? null : id)}>
-                            {aberta === id ? "Fechar" : "O que tem nela"}
+                            {aberta === id ? "Fechar" : l.ate_agora ? "O que tem nela / informar total" : "O que tem nela"}
                           </button>
                         )}
                       </div>
