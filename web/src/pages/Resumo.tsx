@@ -51,6 +51,19 @@ export default function Resumo() {
 
       {d && <ComprasACaminho d={d.a_caminho} mes={mes} />}
 
+      {d && d.antecipados.conferir + d.antecipados.atrasados > 0 && (
+        <Link className="faixa" to={`/lancamentos?todos=1&antecipados=1${pessoa === "PJ" ? "&pessoa=PJ" : ""}`}>
+          <span>
+            <span className="alerta">●</span>{" "}
+            {[
+              d.antecipados.conferir > 0 && `${d.antecipados.conferir} ${d.antecipados.conferir > 1 ? "antecipados não somam" : "antecipado não soma"} até você conferir`,
+              d.antecipados.atrasados > 0 && `${d.antecipados.atrasados} ${d.antecipados.atrasados > 1 ? "antecipados" : "antecipado"} há mais de 15 dias sem o banco mandar`,
+            ].filter(Boolean).join(" · ")}
+          </span>
+          <span className="mudo">conferir →</span>
+        </Link>
+      )}
+
       {!!d?.pendentes && (
         <Link className="faixa" to={filtro("&pendentes=1")}>
           <span>
@@ -133,7 +146,7 @@ function Recentes({ mes, pessoa, verTodos }: { mes: string; pessoa: string; verT
     mutationFn: ({ id, categoria_id }: { id: string; categoria_id: number | null }) => api.editarLancamento(id, { categoria_id }),
     onSuccess: (l) => {
       setAviso(null);
-      setOferta(l.categoria_id && l.descricao_original ? l : null);
+      setOferta(l.categoria_id && l.descricao_original && !l.antecipado ? l : null);
       qc.invalidateQueries();
     },
   });
@@ -158,7 +171,7 @@ function Recentes({ mes, pessoa, verTodos }: { mes: string; pessoa: string; verT
               <span className="mudo">{dataCurta(l.data)}</span>
               <span className="nome">
                 {l.descricao}
-                <small className="mudo">{l.conta}</small>
+                <small className="mudo">{l.conta}{l.antecipado && " · antecipado"}</small>
               </span>
               {l.resto ? (
                 <span className="mudo" title="Resto da fatura do cartão manual: muda pelo valor dela em Contas do mês">{l.categoria}</span>

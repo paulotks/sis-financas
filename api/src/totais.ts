@@ -2,11 +2,11 @@
  * Os totais do mês e o que sai deles: régua da renda, normal das categorias, recorrentes. Só lê a base; importar não migra nem abre porta
  * (as rotas ficam em server.ts).
  */
-import { comprasACaminhoDosCartoes } from "./a-caminho.js";
+import { comprasACaminhoDosCartoes, RUIDO } from "./a-caminho.js";
 import { db } from "./db.js";
 import { faltasDosCartoes, previstas } from "./faltas.js";
 import { metasDoMes } from "./metas.js";
-import { detectarRecorrentes, type Decisao, type Gasto } from "./recorrentes.js";
+import { chaveDe, detectarRecorrentes, deveCobrar, nomeDe, type Decisao, type Gasto } from "./recorrentes.js";
 import { diasDoMes, fechadosAntes, inicioDaAnalise, mediana, MESES_MEDIANA, somarMes, type TotalMes } from "./ritmo.js";
 import type { ACaminhoDoMes, GastoCategoria, Grupo } from "./tipos.js";
 
@@ -161,5 +161,24 @@ export function listarRecorrentes(pessoa: string, hoje: string) {
      ${BASE_RESUMO} AND l.valor_centavos < 0 AND COALESCE(l.total_parcelas, 0) <= 1 AND l.id NOT LIKE 'resto-%' ORDER BY l.data`, // o resto da fatura manual viraria cobrança mensal falsa
   ).all("0000-01-01", "9999-12-31", pessoa) as unknown as Gasto[]; // o detector separa o que é futuro
   const decisoes = db.prepare("SELECT chave, valor_centavos AS valor, status, proposta, decidido_em FROM recorrencias").all() as unknown as Decisao[];
-  return detectarRecorrentes(gastos, hoje, decisoes, ultimoDiaComDado(hoje, pessoa));
+  const detectar = (gs: Gasto[]) => detectarRecorrentes(gs, hoje, decisoes, ultimoDiaComDado(hoje, pessoa));
+  return detectar(comONomeDaCobranca(gastos, detectar));
+}
+
+/**
+ * O antecipado tem o nome do print, não o do banco: sozinho não continuaria a série, e a cobrança seria prevista de novo. O que bate com a
+ * esperada (mesmo cartão, valor a até R$ 1, até 3 dias) entra com o nome dela até a oficial chegar.
+ */
+function comONomeDaCobranca(gastos: Gasto[], detectar: (gs: Gasto[]) => ReturnType<typeof detectarRecorrentes>) {
+  const antecipado = (g: Gasto) => g.id.startsWith("antecipado-");
+  if (!gastos.some(antecipado)) return gastos;
+  const doBanco = gastos.filter((g) => !antecipado(g)), esperadas = detectar(doBanco).filter((r) => r.cartao && deveCobrar(r));
+  const nome = (g: Gasto) => nomeDe(chaveDe(g.descricao_original ?? ""));
+  return gastos.map((g) => {
+    if (!antecipado(g) || doBanco.some((b) => nome(b) === nome(g))) return g;
+    const i = esperadas.findIndex((r) => r.conta_id === g.conta_id && Math.abs(r.valor - g.valor) <= RUIDO && Math.abs(Date.parse(r.a_lancar) - Date.parse(g.data)) <= 3 * 86_400_000);
+    if (i < 0) return g;
+    const [r] = esperadas.splice(i, 1), ultima = doBanco.find((b) => b.id === r.cobrancas.at(-1)!.id)!;
+    return { ...g, descricao: ultima.descricao, descricao_original: ultima.descricao_original };
+  });
 }

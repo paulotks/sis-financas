@@ -51,6 +51,8 @@ export interface Lancamento {
   manual: boolean; // de conta manual: edita por inteiro e se apaga
   resto: boolean; // "Fatura (não detalhado)" do cartão manual: mantido pelo app, não se edita
   fatura_mes: string | null; // AAAA-MM: fatura do cartão manual a que a compra pertence
+  antecipado: Antecipado | null; // lançado antes de o banco mandar
+  juntou: { id: string; descricao: string; data: string; valor_centavos: number } | null; // a do banco: o antecipado que ela substituiu
   paga_conta_id: string | null; // marca avulsa: paga a fatura deste cartão manual
   notas: string | null;
   tags: string[];
@@ -60,6 +62,27 @@ export interface Lancamento {
   conta: string;
   conta_tipo: "BANK" | "CREDIT";
   pessoa: Pessoa;
+}
+
+/** conferir = parece ser a `oficial`, mas não dá para ter certeza: não soma até a resposta (a oficial já soma). juntado = a oficial tomou o lugar. */
+export interface Antecipado {
+  situacao: "esperando" | "conferir" | "juntado";
+  sumiu: boolean; // em dúvida porque a oficial (juntada, ou que parecia ser a dele) saiu do banco (cancelada?)
+  atrasado: boolean; // esperando há mais de 15 dias: a soma continua até o Paulo decidir
+  oficial: { id: string; data: string; descricao: string; valor_centavos: number } | null;
+}
+/** O que lançar vários devolve: os que já existiam não se gravam de novo, nem os parecidos com algum já lançado, a não ser com os ids de todos eles em `outra_compra`. */
+export interface AntecipadosLancados {
+  gravados: Lancamento[];
+  confirmadas: { id: string; diferente_de: Lancamento[] }[]; // das gravadas, as que só entraram porque ele disse que não eram as já lançadas
+  ja_existiam: Lancamento[];
+  parecidas: { compra: { data: string; hora: string | null; descricao: string; valor: number; parcelas: number; cartao_final: string | null; categoria_id: number | null }; com: Lancamento[] }[]; // `com`: todas, a mais próxima primeiro
+}
+/** De todos os meses, para a faixa do Resumo. */
+export interface AntecipadosAbertos {
+  esperando: number;
+  conferir: number;
+  atrasados: number;
 }
 
 /** Rodapé de Lançamentos: a regra do Resumo sobre a lista inteira. Gastos positivos, já com estornos abatidos; fora = transferências. */
@@ -118,6 +141,7 @@ export interface AumentoDoLimite {
   data: string; // dia da leitura do limite; com a conta, é a chave da resposta
   dia: string; // a véspera: o dia (e o mês) em que conta como gasto
   aumento: number; // o do intervalo inteiro
+  antecipado: number; // a parte que lançamentos antecipados já explicam: fora de valor e de soma
   valor: number; // o que ainda não chegou
   resposta: { compra: boolean; parceladas: Parcelada[] } | null; // o que não está nas parceladas é à vista; nulo = sem resposta
   espera: boolean; // grande demais para somar sem resposta
@@ -146,6 +170,7 @@ export interface Conta extends ContaLinha {
   conector: string | null;
   imagem_url: string | null;
   ultimo_sync: string | null;
+  aceita_antecipado: boolean; // cartão de banco que demora a mandar: dá para lançar a compra antes
   faltas: Faltas | null; // só cartão
   saldo_lancado_centavos: number | null; // só carteira manual: entradas − saídas lançadas (não entra no patrimônio)
 }
@@ -216,6 +241,7 @@ export interface Resumo {
   pendentes: number;
   porCategoria: GastoCategoria[];
   a_caminho: ACaminhoDoMes;
+  antecipados: AntecipadosAbertos;
 }
 
 export interface Bem {

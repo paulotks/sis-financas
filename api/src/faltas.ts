@@ -60,8 +60,8 @@ export const previstas = (hoje: string) =>
   parcelasPrevistas(
     (db.prepare(
       `SELECT l.id, l.conta_id, l.data, -l.valor_centavos AS valor, l.parcela, l.total_parcelas AS total,
-         date(json_extract(l.bruto, '$.creditCardMetadata.purchaseDate'), '-3 hours') AS compra,
-         date(json_extract(l.bruto, '$.creditCardMetadata.purchaseDate')) AS compra_local, cx.banco
+         CASE WHEN l.id LIKE 'antecipado-%' THEN l.data ELSE date(json_extract(l.bruto, '$.creditCardMetadata.purchaseDate'), '-3 hours') END AS compra,
+         CASE WHEN l.id LIKE 'antecipado-%' THEN l.data ELSE date(json_extract(l.bruto, '$.creditCardMetadata.purchaseDate')) END AS compra_local, cx.banco
        FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id LEFT JOIN conexoes cx ON cx.item_id = ct.item_id
        WHERE ct.tipo = 'CREDIT' AND l.valor_centavos < 0 AND l.total_parcelas > 1 AND l.parcela >= 1 AND l.status IS NOT 'REMOVIDO'
          AND l.data >= date(?, '-6 months') AND compra IS NOT NULL

@@ -1,6 +1,6 @@
 // Chamadas da API local. Valores sempre em centavos (saída negativa).
 // O formato das respostas é o da própria API (api/src/tipos.ts): campo renomeado lá vira erro de tipo aqui.
-import type { Analises, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Lancamento, LancamentoEditado } from "../../../api/src/tipos";
+import type { Analises, AntecipadosLancados, ApagarContaManual, AumentoDoLimite, Bem, FaturaManual, CandidatosAPagamento, CandidatosDoCartao, Categoria, CategoriaComUsos, CompromissoCadastrado, Compromissos, CompromissosDoAno, Conexao, Conta, ContaLinha, Contas, Grupo, Lancamento, LancamentoEditado } from "../../../api/src/tipos";
 import type { ListaLancamentos, Meta, Metas, Ok, Orcamento, Parcelada, Patrimonio, Posicao, PreviaRegra, Recorrente, Regra, RegraCriada } from "../../../api/src/tipos";
 import type { ResultadoSync, Resumo, Ritmo, Sentido, Sincronizacao, TotaisLancamentos } from "../../../api/src/tipos";
 export type * from "../../../api/src/tipos";
@@ -41,6 +41,17 @@ export interface EdicaoLancManual {
   total_parcelas?: number | null;
 }
 
+/** Compra antecipada: `valor` = centavos de uma parcela, positivo; hora e final nulos = não informados; categoria null = pelas regras. */
+export interface EdicaoAntecipado {
+  data?: string;
+  hora?: string | null;
+  descricao?: string;
+  valor?: number;
+  parcelas?: number;
+  cartao_final?: string | null;
+  categoria_id?: number | null;
+}
+
 /** "parcelas" no lugar de fim: a API grava fim = início + parcelas − 1. */
 export type EdicaoCompromisso = Partial<Omit<CompromissoCadastrado, "id"> & { parcelas: number }>;
 
@@ -52,6 +63,7 @@ export interface FiltroLancamentos {
   pendentes?: boolean;
   estornos?: boolean;
   sem_parcelas_antigas?: boolean;
+  antecipados?: boolean;
   pessoa?: string;
 }
 
@@ -87,7 +99,7 @@ const qs = (p: Record<string, string | number | undefined | false>) => {
   return t ? `?${t}` : "";
 };
 
-const qsLancamentos = (f: FiltroLancamentos) => qs({ ...f, pendentes: f.pendentes ? "1" : undefined, estornos: f.estornos ? "1" : undefined, sem_parcelas_antigas: f.sem_parcelas_antigas ? "1" : undefined });
+const qsLancamentos = (f: FiltroLancamentos) => qs({ ...f, pendentes: f.pendentes ? "1" : undefined, estornos: f.estornos ? "1" : undefined, sem_parcelas_antigas: f.sem_parcelas_antigas ? "1" : undefined, antecipados: f.antecipados ? "1" : undefined });
 
 export const api = {
   connectToken: (itemId?: string) => req<{ accessToken: string }>("POST", "/api/pluggy/connect-token", { itemId }),
@@ -116,6 +128,14 @@ export const api = {
   editarLancManual: (id: string, d: EdicaoLancManual) => req<Lancamento>("PATCH", `/api/lancamentos/manuais/${encodeURIComponent(id)}`, d),
   apagarLancManual: (l: Pick<Lancamento, "id" | "descricao" | "valor_centavos">) =>
     req<Ok>("DELETE", `/api/lancamentos/manuais/${encodeURIComponent(l.id)}${qs({ descricao: l.descricao, valor: l.valor_centavos })}`),
+
+  lancarAntecipados: (conta_id: string, compras: (EdicaoAntecipado & { outra_compra?: string[] })[]) => req<AntecipadosLancados>("POST", "/api/lancamentos/antecipados", { conta_id, compras }),
+  editarAntecipado: (id: string, d: EdicaoAntecipado) => req<Lancamento>("PATCH", `/api/lancamentos/antecipados/${encodeURIComponent(id)}`, d),
+  apagarAntecipado: (l: Pick<Lancamento, "id" | "descricao" | "valor_centavos">) =>
+    req<Ok>("DELETE", `/api/lancamentos/antecipados/${encodeURIComponent(l.id)}${qs({ descricao: l.descricao, valor: l.valor_centavos })}`),
+  oficiaisDoAntecipado: (id: string) => req<Lancamento[]>("GET", `/api/lancamentos/antecipados/${encodeURIComponent(id)}/oficiais`),
+  juntarAntecipado: (id: string, oficial_id: string) => req<Lancamento>("PUT", `/api/lancamentos/antecipados/${encodeURIComponent(id)}/oficial`, { oficial_id }),
+  separarAntecipado: (id: string) => req<Lancamento>("DELETE", `/api/lancamentos/antecipados/${encodeURIComponent(id)}/oficial`),
 
   comprasDoEstorno: (id: string) => req<Lancamento[]>("GET", `/api/lancamentos/${encodeURIComponent(id)}/compras`),
 

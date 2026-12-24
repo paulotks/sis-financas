@@ -342,6 +342,24 @@ export const MIGRACOES: string[] = [
     PRIMARY KEY (conta_id, data)
   );
   `,
+  // lançamento antecipado: a compra lançada antes de o banco mandar (antecipados.ts). A linha dela em lancamentos tem id "antecipado-<uuid>"
+  `
+  CREATE TABLE antecipados (
+    id         TEXT PRIMARY KEY REFERENCES lancamentos(id) ON DELETE CASCADE,
+    hora       TEXT,                                                       -- HH:MM em Brasília; nulo = não informada
+    cartao_final TEXT,
+    oficial_id TEXT UNIQUE REFERENCES lancamentos(id) ON DELETE SET NULL,  -- a que o banco mandou; nulo = esperando
+    conferir   INTEGER NOT NULL DEFAULT 0 CHECK (conferir IN (0, 1, 2)),   -- 1 = o par é só palpite: refeito a cada sincronização; 2 = a oficial sumiu do banco
+    print      TEXT NOT NULL CHECK (json_valid(print)),                    -- como veio ao lançar, mais as versões que a edição trocou: é o que reconhece o print repetido
+    herdou     TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(herdou))       -- campos que a oficial recebeu, para separar devolver
+  );
+  CREATE TABLE antecipados_separados (                                     -- "não é esta": o par não volta a se formar
+    antecipado_id TEXT NOT NULL REFERENCES antecipados(id) ON DELETE CASCADE,
+    oficial_id    TEXT NOT NULL REFERENCES lancamentos(id) ON DELETE CASCADE,
+    PRIMARY KEY (antecipado_id, oficial_id)
+  );
+  CREATE INDEX idx_separados_oficial ON antecipados_separados(oficial_id);
+  `,
 ];
 
 const COPIAS = 14; // de cada tipo

@@ -54,7 +54,7 @@ function Aumento({ a, conta_id }: { a: AumentoDoLimite; conta_id: string }) {
   };
   const parceladas = linhas.map((l) => ({ valor: lerDinheiro(l.valor) ?? 0, parcelas: Number(l.parcelas) }));
   const completas = parceladas.every((p) => p.valor > 0 && Number.isInteger(p.parcelas) && p.parcelas >= 2 && p.parcelas <= 48);
-  const resto = a.aumento - parceladas.reduce((s, p) => s + p.valor * p.parcelas, 0), cabe = resto >= -100; // o banco arredonda o limite para o real
+  const resto = a.aumento - a.antecipado - parceladas.reduce((s, p) => s + p.valor * p.parcelas, 0), cabe = resto >= -100; // o banco arredonda o limite para o real
   const mudar = (i: number, campo: Partial<typeof VAZIA>) => setLinhas(linhas.map((l, j) => (j === i ? { ...l, ...campo } : l)));
   return (
     <li>
@@ -62,6 +62,7 @@ function Aumento({ a, conta_id }: { a: AumentoDoLimite; conta_id: string }) {
         <span>
           {dataCurta(a.dia)} <b className="num">{dinheiro(a.valor)}</b>
           {a.espera && <small className="alerta"> ⚠ Fora do gasto até você responder: o que foi isto?</small>}
+          {a.antecipado > 0 && <small className="mudo"> fora {dinheiro(a.antecipado)} já lançados antes</small>}
           {listadas.length > 0 && <small className="mudo"> conta {dinheiro(a.soma)} neste mês</small>}
           {naoE && <small className="mudo"> não conta</small>}
         </span>
@@ -87,7 +88,7 @@ function Aumento({ a, conta_id }: { a: AumentoDoLimite; conta_id: string }) {
           </div>
           {completas && (cabe
             ? <small className="mudo">{resto > 100 ? `Os outros ${dinheiro(resto)} são à vista.` : "Não sobra nada à vista."}</small>
-            : <small className="alerta">Passa do aumento de {dinheiro(a.aumento)}.</small>)}
+            : <small className="alerta">Passa do aumento de {dinheiro(a.aumento - a.antecipado)}.</small>)}
         </form>
       )}
       {responder.error && <div className="aviso erro" role="alert">{responder.error.message}</div>}

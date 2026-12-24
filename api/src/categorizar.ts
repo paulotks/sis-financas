@@ -174,7 +174,8 @@ function calcular(regras: Regra[]) {
          l.ignorado, l.status, l.parcela, l.total_parcelas, ct.tipo AS conta_tipo, ct.item_id,
          CASE WHEN ct.item_id IS NULL THEN 'manual' ELSE cx.banco END AS banco, ct.pessoa, ct.oculta,
          COALESCE(json_extract(l.bruto, '$.creditCardMetadata.purchaseDate'), json_extract(l.bruto, '$.date'), l.data) AS momento
-       FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id LEFT JOIN conexoes cx ON cx.item_id = ct.item_id`,
+       FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id LEFT JOIN conexoes cx ON cx.item_id = ct.item_id
+       WHERE l.id NOT IN (SELECT id FROM antecipados WHERE oficial_id IS NOT NULL AND conferir = 0)`, // o já juntado está guardado, fora de tudo
     )
     .all() as unknown as (Linha & { data: string })[];
   const alvo = linhas.filter((l) => !l.categoria_manual);
