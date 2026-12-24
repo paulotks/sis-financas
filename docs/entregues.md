@@ -5,6 +5,18 @@ O que falta está no [backlog](backlog.md); o mapa de tudo, no [índice](README.
 
 Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ver a skill `backlog` em `.claude/skills/`).
 
+## A fatura aberta em Contas do mês, item 96 (2026-12-24)
+
+Spec: [fatura-aberta](specs/fatura-aberta.md). Migração 21 (tabela `faturas_informadas`, só acrescenta).
+
+- A fatura aberta de cartão conectado mostra o que já está nela ("até agora"), não mais a média, que virou referência, junto das recorrentes que ainda vêm.
+- A parcela do ciclo que o banco não mandou entra, uma por fatura. A compra adiada ("Pula Compra", Cartão A) entra na fatura seguinte até a nova cobrança chegar.
+- No gasto, a compra adiada conta uma vez, no mês dela (era o V4 do 66): o crédito zerava o gasto até a cobrança voltar.
+- Dá para informar o total que o app do banco mostra, na tela ou pelo MCP (`informar_fatura`); a tela diz quanto falta explicar.
+- Conferido na cópia: no dia do fechamento, igual ao total do banco no Nubank e a cerca de 1% no Cartão A; no Resumo só muda o mês da compra adiada; PJ não muda.
+- Vale para todos os cartões conectados. No do Mercado Pago, a média ficou mais perto do total em 5 dos 11 fechamentos refeitos: ela segue à vista, e dá para informar o total.
+- De fora: ver "O que fica de fora" na spec.
+
 ## Lançamentos antecipados, item 92 (2026-12-23)
 
 Spec: [antecipados](specs/antecipados.md). Migração 20 (tabelas `antecipados` e `antecipados_separados`, só acrescenta).

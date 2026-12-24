@@ -40,6 +40,17 @@ export interface ParcelaDoBanco {
   compra: string | null; // o dia de `purchaseDate`
   fatura: string | null; // `billForecastDate`, AAAA-MM
 }
+/** Um lançamento de cartão, para achar a compra que o banco adiou. */
+export interface MovimentoDoCartao {
+  id: string;
+  conta_id: string;
+  dia: string;
+  valor_centavos: number;
+  descricao_original: string | null;
+  total_parcelas: number | null;
+}
+/** A compra adiada para a fatura seguinte: o crédito que a tirou desta e, quando chega, a nova cobrança (`volta`). */
+export interface CompraAdiada { compra: string; credito: string; volta: string | null }
 interface Contexto {
   /** A categoria que a linha teria sem as trocas. */
   categoriaDe: (l: Linha) => number | null;
@@ -71,6 +82,8 @@ interface Adaptador {
    * bruto (UTC); nulo na data projetada, que não tem hora.
    */
   diaNaFatura?: (data: string, momento: string | null | undefined) => string;
+  /** Enquanto o lançamento está a confirmar, `billForecastDate` é o mês do vencimento da fatura dele: vale mais que o fechamento estimado. */
+  faturaPrevista?: true;
   /** As compras chegam dias depois, mas o limite usado já as conta: estimar pelo aumento dele (a-caminho.ts). */
   comprasACaminho?: true;
   /** O dia da parcela, quando o `date` não serve. `todas` = as parcelas da mesma conta. */
@@ -81,6 +94,8 @@ interface Adaptador {
   semHora?: RegExp;
   /** Aceita lançar a compra antes de o banco mandar (antecipados.ts). */
   antecipados?: true;
+  /** As compras que o cliente adiou para a fatura seguinte; só os pares certos. */
+  comprasAdiadas?: (movimentos: MovimentoDoCartao[]) => CompraAdiada[];
 }
 
 /** Chave: código COMPE. */
@@ -100,13 +115,16 @@ const ADAPTADORES: Record<string, Adaptador> = {
     nome: "Nubank",
     trocas: pixNoCredito,
     fechamentoAbreOSeguinte: true,
+    faturaPrevista: true,
     diaNaFatura: (data, momento) => diaSeguinte(momento ? diaEmBrasilia(momento, data) : data),
   },
   // o PicPay manda todas as parcelas no dia da compra, com data dela; da 2ª em diante, sem MCC e com a categoria trocada
   "380": {
     nome: "PicPay",
-    trocas: categoriaDaPrimeira,
+    trocas: (linhas, contexto) => new Map([...categoriaDaPrimeira(linhas, contexto), ...adiadasForaDoResumo(linhas, contexto)]),
+    comprasAdiadas: pulaCompra,
     fechamentoAbreOSeguinte: true,
+    faturaPrevista: true,
     comprasACaminho: true,
     dataDaParcela: parcelaNoMesDela,
     horaLocal: true,
@@ -157,6 +175,10 @@ export const fechamentoAbreOSeguinte = (banco: string | null) => !!ADAPTADORES[b
 export const diaNaFatura = (banco: string | null): NonNullable<Adaptador["diaNaFatura"]> =>
   ADAPTADORES[banco ?? ""]?.diaNaFatura ?? ((data) => data);
 
+/** O mês (do vencimento) da fatura que o banco prevê para o lançamento. Banco sem a peça, ou que ainda não se sabe: nulo, vale o dia. */
+export const faturaPrevista = (banco: string | null, status: string | null | undefined, previsao: string | null | undefined) =>
+  (ADAPTADORES[banco ?? ""]?.faturaPrevista && status === "PENDING" && previsao) || null;
+
 /** Banco sem a peça, ou que ainda não se sabe: não se estima nada. */
 export const comprasACaminho = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.comprasACaminho;
 /** Banco sem a peça, ou que ainda não se sabe: a hora é UTC, como a documentação diz. */
@@ -165,6 +187,8 @@ export const horaLocal = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.h
 export const aceitaAntecipado = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.antecipados;
 /** Banco sem a peça, ou que ainda não se sabe: nada a fazer, a parcela fica no `date` que o banco mandou. */
 export const dataDaParcela = (banco: string | null) => ADAPTADORES[banco ?? ""]?.dataDaParcela;
+/** Banco sem a peça, ou que ainda não se sabe: nenhuma compra adiada. */
+export const comprasAdiadas = (banco: string | null, movimentos: MovimentoDoCartao[]) => ADAPTADORES[banco ?? ""]?.comprasAdiadas?.(movimentos) ?? [];
 export const nomeDoBanco = (banco: string | null) => ADAPTADORES[banco ?? ""]?.nome;
 
 /** A data em Brasília (UTC−3, sem horário de verão desde 2019). Meia-noite em UTC ou em Brasília é só a data: o banco não mandou a hora. */
@@ -262,5 +286,69 @@ function categoriaDaPrimeira(linhas: Linha[], { categoriaDe, temRegra }: Context
     const dela = primeiras.filter((p) => mesmaDivisao(p, l) && dia(p) === dia(l));
     const categoria = categoriaDe(dela.find((p) => texto(p).startsWith(texto(l))) ?? dela[0] ?? l);
     return categoria === null ? [] : [[l.id, categoria]];
+  }));
+}
+
+const DIAS_PARA_ADIAR = 31; // a compra ainda está na fatura aberta quando é adiada
+const DIAS_PARA_VOLTAR = 62; // a volta é da fatura seguinte
+const JUROS_DA_VOLTA = 1.1; // escolha, sem caso real: até quanto a mais um FIN de nome desconhecido ainda pode ser a volta
+
+/**
+ * "Pula Compra" do PicPay: o crédito "CREDITO PULA COMPRA" tira a compra da fatura, e ela volta na seguinte como "FIN <começo do nome>", com o
+ * mesmo valor, datada do dia do crédito, mas que só chega depois que essa fatura fecha. Um para um. Primeiro os pares completos; o crédito que
+ * sobra fica à espera da volta, a não ser que já haja um FIN que pode ser a dela e não casou: com o nome dela (outro valor, parcelado, fora do
+ * prazo) ou de nome que não é de nenhuma compra adiada, mas de total compatível. Aí não há par, senão a compra e o FIN contariam os dois.
+ * ponytail: só a compra à vista; adiar uma parcela não tem caso.
+ */
+function pulaCompra(movimentos: MovimentoDoCartao[]): CompraAdiada[] {
+  const texto = (m: MovimentoDoCartao) => (m.descricao_original ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  const dias = (de: MovimentoDoCartao, ate: MovimentoDoCartao) => (Date.parse(ate.dia) - Date.parse(de.dia)) / 86_400_000;
+  const aVista = (m: MovimentoDoCartao) => (m.total_parcelas ?? 1) <= 1;
+  const temONome = (fin: MovimentoDoCartao, compra: MovimentoDoCartao) => texto(compra).startsWith(texto(fin).slice(4));
+  const emOrdem = [...movimentos].sort((a, b) => a.dia.localeCompare(b.dia) || a.id.localeCompare(b.id));
+  const voltas = emOrdem.filter((m) => m.valor_centavos < 0 && /^fin /.test(texto(m)));
+  const compras = emOrdem.filter((m) => m.valor_centavos < 0 && aVista(m) && !voltas.includes(m));
+  const creditos = emOrdem.filter((m) => m.valor_centavos > 0 && /^credito pula compra\b/.test(texto(m))).map((credito) => ({
+    credito,
+    candidatas: compras.filter((m) => m.conta_id === credito.conta_id && m.valor_centavos === -credito.valor_centavos && dias(m, credito) >= 0 && dias(m, credito) <= DIAS_PARA_ADIAR),
+  }));
+  const usados = new Set<string>(), pares: CompraAdiada[] = [];
+  const formar = (compra: MovimentoDoCartao, credito: MovimentoDoCartao, volta?: MovimentoDoCartao) => {
+    for (const m of [compra, credito, volta]) if (m) usados.add(m.id);
+    pares.push({ compra: compra.id, credito: credito.id, volta: volta?.id ?? null });
+  };
+  for (const { credito, candidatas } of creditos) {
+    const daVolta = (c: MovimentoDoCartao) => voltas.find((m) => !usados.has(m.id) && m.conta_id === c.conta_id && aVista(m) && m.valor_centavos === c.valor_centavos &&
+      dias(c, m) >= 0 && dias(credito, m) <= DIAS_PARA_VOLTAR && temONome(m, c));
+    const compra = candidatas.findLast((c) => !usados.has(c.id) && daVolta(c));
+    if (compra) formar(compra, credito, daVolta(compra));
+  }
+  const semPar = voltas.filter((m) => !usados.has(m.id));
+  for (const { credito, candidatas } of creditos) {
+    const livres = candidatas.filter((c) => !usados.has(c.id));
+    if (usados.has(credito.id) || !livres.length) continue;
+    const podeSerDela = (m: MovimentoDoCartao) => {
+      if (m.conta_id !== credito.conta_id) return false;
+      if (livres.some((c) => temONome(m, c))) return dias(livres[0], m) >= -DIAS_PARA_ADIAR; // o bem anterior à compra não é volta dela
+      if (creditos.some((o) => o.candidatas.some((c) => c.conta_id === m.conta_id && temONome(m, c)))) return false; // é de outra compra adiada
+      const parcelas = Math.max(m.total_parcelas ?? 1, 1), total = -m.valor_centavos * parcelas; // a divisão perde até um centavo por parcela
+      return dias(livres[0], m) >= 0 && total >= credito.valor_centavos - parcelas && total <= credito.valor_centavos * JUROS_DA_VOLTA;
+    };
+    if (!semPar.some(podeSerDela)) formar(livres.at(-1)!, credito);
+  }
+  return pares;
+}
+
+/**
+ * A compra adiada é gasto uma vez, no mês dela: o crédito e a volta são movimento interno, acima das regras. Os dois juntos ou nenhum: se um
+ * foi decidido à mão (categoria ou ignorar) e continua contando, o outro também continua.
+ */
+function adiadasForaDoResumo(linhas: Linha[], { categoriaDe, foraDoResumo, categoriaPorNome }: Contexto) {
+  const vivas = new Map(linhas.filter((l) => l.banco !== null && l.conta_tipo === "CREDIT" && l.status !== "REMOVIDO").map((l) => [l.id, l]));
+  const interno = categoriaPorNome("Transferência entre contas");
+  return new Map(pulaCompra([...vivas.values()].map((l) => ({ ...l, dia: l.momento.slice(0, 10) }))).flatMap(({ credito, volta }): [string, number | null][] => {
+    const pernas = [credito, volta].flatMap((id) => vivas.get(id ?? "") ?? []);
+    if (pernas.some((l) => l.categoria_manual && !l.ignorado && !foraDoResumo.has(categoriaDe(l) ?? 0))) return [];
+    return pernas.filter((l) => !l.categoria_manual).map((l) => [l.id, interno]);
   }));
 }

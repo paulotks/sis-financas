@@ -139,6 +139,7 @@ export interface Parcelada {
 /** Aumento do limite usado que os lançamentos ainda não explicam. Centavos, positivos. */
 export interface AumentoDoLimite {
   data: string; // dia da leitura do limite; com a conta, é a chave da resposta
+  desde: string; // a leitura anterior com outro valor: o aumento cobre tudo o que veio depois dela
   dia: string; // a véspera: o dia (e o mês) em que conta como gasto
   aumento: number; // o do intervalo inteiro
   antecipado: number; // a parte que lançamentos antecipados já explicam: fora de valor e de soma
@@ -358,15 +359,28 @@ export interface CompromissoRecorrente extends CompromissoBase {
   sugestao: boolean;
   parada: boolean; // confirmada que parou de cobrar: atrasada no mês atual, até o Paulo marcar Cancelei
 }
+/** O total da fatura aberta que o usuário leu no app do banco. */
+export interface FaturaInformadaNaTela {
+  valor: number;
+  visto_em: string; // AAAA-MM-DD HH:MM
+  depois: number; // compras feitas depois disso, já somadas no valor da linha
+  falta_explicar: number; // o que o banco cobra e o app ainda não conhece; negativo = o app conhece mais
+}
 export interface CompromissoFatura extends CompromissoBase {
   tipo: "fatura";
   conta_id: string;
   manual: boolean; // cartão fora do Open Finance: o valor é o que o Paulo digitou (lote 8)
+  abertura: string; // o fechamento da anterior
   fechamento: string;
-  estimada: boolean; // sem o total do banco: o maior entre a média das 3 últimas e o já comprometido
+  estimada: boolean; // de um ciclo que ainda não abriu: o maior entre a média das 3 últimas e o já comprometido
+  ate_agora: boolean; // aberta (cartão conectado): vale o que já está nela, ou o total informado
+  referencia: { media: number | null; recorrentes: number } | null; // só da aberta, sem somar: a média das 3 últimas e as recorrentes que ainda vêm
+  informada: FaturaInformadaNaTela | null;
   sem_fatura: boolean; // o banco não mandou o total (não fechou, ou não veio): paga = pelo valor pago
   foi_para: string | null; // nao_paga: o mês da fatura que levou o saldo
-  comprometido: number; // o que já está nela: lançamentos do ciclo + parcelas previstas + recorrentes do cartão que ainda vêm
+  comprometido: number; // o que já está nela: lançamentos do ciclo + parcelas previstas + adiadas + a caminho; na que ainda não abriu, + as recorrentes que vêm
+  adiadas: { descricao: string; valor: number }[]; // compra que o usuário adiou da fatura anterior e volta nesta; o banco ainda não mandou
+  a_caminho: number; // compras que o limite já conta e o banco ainda não mandou, a parte que pesa neste ciclo
   recorrentes: { nome: string; valor: number; prevista: boolean }[];
   parcelas: { descricao: string; parcela: number; total: number; valor: number; prevista: boolean }[];
   outras: { valor: number; qtd: number }; // o resto das compras do ciclo, com créditos abatidos

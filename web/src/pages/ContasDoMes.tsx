@@ -51,10 +51,13 @@ function Mes() {
   const marcar = useMutation({ mutationFn: ({ id, pago }: { id: number; pago: boolean }) => api.marcarCompromisso(id, mes, pago), ...aoMudar });
   // o valor da fatura do cartão manual muda o resto, que soma em tudo (Resumo, Orçamento, alarme, Lançamentos)
   const fatura = useMutation({ mutationFn: ({ id, valor }: { id: string; valor: number }) => api.definirFaturaManual(id, mes, valor), onSettled: () => qc.invalidateQueries() });
+  // o total da fatura aberta só muda esta página
+  const informar = useMutation({ mutationFn: ({ id, ...d }: { id: string; valor: number; visto_em?: string }) => api.informarFatura(id, mes, d), ...aoMudar });
+  const esquecer = useMutation({ mutationFn: (id: string) => api.apagarFaturaInformada(id, mes), ...aoMudar });
   const [aberta, setAberta] = useState<string | null>(null);
   const [nova, setNova] = useState(false);
   const d = q.data, passou = mes < mesAtual();
-  const erro = q.error ?? decidir.error ?? criar.error ?? editar.error ?? apagar.error ?? marcar.error ?? fatura.error;
+  const erro = q.error ?? decidir.error ?? criar.error ?? editar.error ?? apagar.error ?? marcar.error ?? fatura.error ?? informar.error ?? esquecer.error;
   const acao = (l: Extract<Compromisso, { tipo: "recorrente" }>, status: Recorrente["status"], rotulo: string) => (
     <button className="botao secundario" aria-label={`${rotulo}: ${l.nome}, ${dinheiro(l.valor)}`} disabled={decidir.isPending}
       onClick={() => decidir.mutate({ chave: l.chave, valor: l.valor_chave, status })}>
@@ -193,7 +196,10 @@ function Mes() {
                         <>
                           <span className="ponto" style={{ background: "var(--texto)" }} />Fatura {l.nome}
                           {l.estimada && <span className="selo">estimada</span>}
+                          {l.ate_agora && <span className="selo" title="O que já está na fatura aberta. Ainda pode crescer até fechar.">até agora</span>}
                           <div className="sub">{l.manual ? "Cartão manual: digite o valor da fatura" : "Cartão"} · fecha em {dataCurta(l.fechamento)}</div>
+                          {l.informada && <div className="sub">Você informou {dinheiro(l.informada.valor)} em {dataHora(l.informada.visto_em)}</div>}
+                          {l.referencia && <Referencia r={l.referencia} />}
                         </>
                       )}
                     </td>
@@ -215,13 +221,16 @@ function Mes() {
                         {l.tipo === "recorrente" && l.sugestao && <>{acao(l, "confirmada", "Confirmar")}{acao(l, "ignorada", "Ignorar")}</>}
                         {l.tipo === "fatura" && (
                           <button className="botao secundario" aria-expanded={aberta === id} aria-label={`O que tem na fatura ${l.nome}`} onClick={() => setAberta(aberta === id ? null : id)}>
-                            {aberta === id ? "Fechar" : "O que tem nela"}
+                            {aberta === id ? "Fechar" : l.ate_agora ? "O que tem nela / informar total" : "O que tem nela"}
                           </button>
                         )}
                       </div>
                     </td>
                   </tr>
-                  {l.tipo === "fatura" && aberta === id && <tr className="detalhe"><td /><td colSpan={4}><Detalhe f={l} /></td></tr>}
+                  {l.tipo === "fatura" && aberta === id && <tr className="detalhe"><td /><td colSpan={4}>
+                    {l.ate_agora && <Informar key={l.informada?.visto_em} f={l} salvando={informar.isPending || esquecer.isPending} onSalvar={(d) => informar.mutate({ id: l.conta_id, ...d })} onApagar={() => esquecer.mutate(l.conta_id)} />}
+                    <Detalhe f={l} />
+                  </td></tr>}
                 </Fragment>
               );
             })}
@@ -266,7 +275,7 @@ function Ano() {
       {q.error && <div className="aviso erro">{q.error.message}</div>}
       <p className="mudo pequeno">
         Em reais. Cada coluna é a aba Mês daquele mês: clique no mês para abrir, e para confirmar, marcar ou editar. O que já foi pago aparece em cor
-        cheia; o que ainda vai sair, mais claro (≈ = fatura estimada). No rodapé, o mês que passou conta o que saiu e a renda que entrou; do mês
+        cheia; o que ainda vai sair, mais claro (≈ = fatura estimada; a aberta mostra o que já está nela). No rodapé, o mês que passou conta o que saiu e a renda que entrou; do mês
         atual em diante, o esperado. A fatura que foi para a seguinte conta só o que foi pago dela: o resto está no total da seguinte.
         {d?.inicio_analise && d.meses.some((m) => m.passou && m.mes < d.inicio_analise!) && (
           <> Antes de {mesCurto(d.inicio_analise)} a renda ainda vinha incompleta: o livre fica em branco (—).</>
@@ -331,7 +340,7 @@ function Celula({ l, passou }: { l: Compromisso; passou: boolean }) {
     return <div className="mudo" title={parcial ? `${parcial} · o resto${para}` : `não paga ·${para}`}>{parcial ? semSimbolo(l.pago) : "não paga"}</div>;
   }
   const atrasada = l.situacao === "atrasada", estimada = l.tipo === "fatura" && l.estimada;
-  const dica = `${atrasada ? "atrasada" : "a pagar"}, ${dataCurta(l.dia)}${estimada ? " (estimada)" : ""}${parcial ? ` · ${parcial}` : ""}`;
+  const dica = `${atrasada ? "atrasada" : "a pagar"}, ${dataCurta(l.dia)}${estimada ? " (estimada)" : l.tipo === "fatura" && l.ate_agora ? " (até agora)" : ""}${parcial ? ` · ${parcial}` : ""}`;
   if (passou && atrasada && !parcial) return <div className="alerta" title={dica}>não paga</div>;
   return <div className={`previsto ${atrasada ? "alerta" : ""}`} title={dica}>{estimada && "≈ "}{semSimbolo(l.valor)}</div>;
 }
@@ -358,27 +367,81 @@ function Situacao({ l }: { l: Compromisso }) {
   );
 }
 
+const dataHora = (quando: string) => `${dataCurta(quando.slice(0, 10))} às ${quando.slice(11)}`;
+
+/** O que não está somado na fatura aberta: serve para comparar. */
+function Referencia({ r }: { r: NonNullable<CompromissoFatura["referencia"]> }) {
+  const partes = [r.media !== null && `média das 3 últimas ${dinheiro(r.media)}`, r.recorrentes > 0 && `recorrentes que ainda vêm ${dinheiro(r.recorrentes)}`].filter(Boolean);
+  return partes.length ? <div className="sub">Só para comparar: {partes.join(" · ")}</div> : null;
+}
+
+/** O total que o app do banco mostra. Sem mexer no horário, vale o de agora. */
+function Informar({ f, salvando, onSalvar, onApagar }: { f: CompromissoFatura; salvando: boolean; onSalvar: (d: { valor: number; visto_em?: string }) => void; onApagar: () => void }) {
+  const [valor, setValor] = useState(""), [visto, setVisto] = useState("");
+  const centavos = lerDinheiro(valor), i = f.informada;
+  return (
+    <form
+      className="fatura-aberta"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if ((centavos ?? 0) > 0) onSalvar({ valor: centavos!, ...(visto && { visto_em: visto.replace("T", " ") }) });
+      }}
+    >
+      <h3>Total no app do banco</h3>
+      {i && (
+        <p className="pequeno">
+          Informado: <b>{dinheiro(i.valor)}</b> em {dataHora(i.visto_em)}{i.depois > 0 && <>, mais <b>{dinheiro(i.depois)}</b> em compras feitas depois</>}.{" "}
+          {i.falta_explicar > 0 ? <>Falta explicar <b>{dinheiro(i.falta_explicar)}</b>: o banco já cobra e o app ainda não conhece.</>
+            : i.falta_explicar < 0 ? <>O app conhece <b>{dinheiro(-i.falta_explicar)}</b> a mais do que o banco mostrava.</> : "O app conhece tudo."}
+        </p>
+      )}
+      <div className="linha-form">
+        <input className="campo num" name="valor-informado" aria-label={`Total da fatura ${f.nome} no app do banco`} inputMode="decimal" placeholder={i ? "Trocar o valor" : "Valor"} value={valor}
+          aria-invalid={!!valor && !((centavos ?? 0) > 0)} onChange={(e) => setValor(e.target.value)} />
+        <label className="pequeno">visto em{" "}
+          <input className="campo" type="datetime-local" name="visto-em" aria-label="Quando você viu (vazio = agora)" value={visto} onChange={(e) => setVisto(e.target.value)} />
+        </label>
+        <button className="botao" disabled={!((centavos ?? 0) > 0) || salvando}>Salvar</button>
+        {i && <button type="button" className="botao secundario" disabled={salvando} onClick={onApagar}>Voltar ao cálculo</button>}
+      </div>
+      <p className="mudo pequeno">Sem data e hora, vale agora. O valor informado substitui o cálculo e só soma compra feita depois dele. Quando o banco mandar a fatura fechada, vale o total do banco.</p>
+    </form>
+  );
+}
+
 function Detalhe({ f }: { f: CompromissoFatura }) {
   const prevista = (p: boolean) => p && <span className="selo">prevista</span>;
   const total = (l: { valor: number }[]) => <span className="num">{dinheiro(l.reduce((s, x) => s + x.valor, 0))}</span>;
   return (
     <div className="fatura-aberta">
       <p className="mudo pequeno">
-        Já comprometido no ciclo: <b>{dinheiro(f.comprometido)}</b>
+        {f.ate_agora ? "O que o app já conhece desta fatura" : "Já comprometido no ciclo"}: <b>{dinheiro(f.comprometido)}</b>
         {f.estimada ? " (o valor estimado é o maior entre isto e a média das 3 últimas faturas)." : "."}{" "}
         {/* o ciclo pega dois meses: o link vai para o que tem a maior parte dele */}
         <Link to={`/lancamentos?conta=${f.conta_id}&mes=${new Date(Date.parse(f.fechamento) - 15 * 86_400_000).toISOString().slice(0, 7)}`}>Ver os lançamentos do cartão →</Link>
       </p>
       {f.recorrentes.length > 0 && (
         <>
-          <h3>Recorrentes do cartão {total(f.recorrentes)}</h3>
-          <ul>{f.recorrentes.map((r, i) => <li key={i}><span>{r.nome} {prevista(r.prevista)}</span><span className="num">{dinheiro(r.valor)}</span></li>)}</ul>
+          <h3>Recorrentes do cartão {total(f.ate_agora ? f.recorrentes.filter((r) => !r.prevista) : f.recorrentes)}</h3>
+          <ul>{f.recorrentes.map((r, i) => <li key={i}><span>{r.nome} {f.ate_agora && r.prevista ? <span className="selo">ainda vem, não somada</span> : prevista(r.prevista)}</span><span className="num">{dinheiro(r.valor)}</span></li>)}</ul>
         </>
       )}
       {f.parcelas.length > 0 && (
         <>
           <h3>Parcelas {total(f.parcelas)}</h3>
           <ul>{f.parcelas.map((p, i) => <li key={i}><span>{p.descricao} <span className="mudo">{p.parcela}/{p.total}</span> {prevista(p.prevista)}</span><span className="num">{dinheiro(p.valor)}</span></li>)}</ul>
+        </>
+      )}
+      {f.adiadas.length > 0 && (
+        <>
+          <h3>Compras adiadas da fatura anterior {total(f.adiadas)}</h3>
+          <ul>{f.adiadas.map((a, i) => <li key={i}><span>{a.descricao} <span className="mudo">volta nesta; o banco ainda não mandou</span></span><span className="num">{dinheiro(a.valor)}</span></li>)}</ul>
+        </>
+      )}
+      {f.a_caminho > 0 && (
+        <>
+          <h3>Compras a caminho</h3>
+          <ul><li><span>O limite já conta, o banco ainda não mandou <span className="mudo">(estimativa)</span></span><span className="num">{dinheiro(f.a_caminho)}</span></li></ul>
         </>
       )}
       <h3>Outras compras</h3>

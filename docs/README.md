@@ -35,6 +35,7 @@ Comece por aqui. Como mexer nestes arquivos (abrir, especificar, entregar um ite
 | [contas-cartao-manual](specs/contas-cartao-manual.md): Contas do mês com cartão manual | 87, 88 | entregue |
 | [compras-a-caminho](specs/compras-a-caminho.md): o que o limite do cartão já conta | 90 | entregue |
 | [antecipados](specs/antecipados.md): a compra lançada antes de o banco mandar | 92 | entregue |
+| [fatura-aberta](specs/fatura-aberta.md): a fatura aberta mostra o que já está nela | 96 | entregue |
 
 Itens entregues sem spec (o que se sabe ficou na própria linha, em [entregues](entregues.md)): 16, 18, 19, 41 a 62, 72 a 78, 82, 91.
 

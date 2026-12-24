@@ -18,7 +18,7 @@ Há cartão que só manda a parcela quando ela cai; a última diz "n de N". `par
 - Duas compras iguais no mesmo dia viram uma só: prevê a menos, nunca a mais.
 - Só se a compra **não tem parcela com data futura**: se tem, o banco manda as futuras.
 - **Mês** da próxima = o seguinte ao da última vista, ou mês da compra + número da parcela, o que for maior (há banco em que a 2ª vem com a data da compra).
-- Só meses **depois do atual**. A que deveria ter chegado até este mês não é prevista: se o limite a conta, aparece no 69.
+- Só meses **depois do atual** (a fatura aberta usa também as que já deviam ter vindo: [fatura-aberta](fatura-aberta.md)). A que deveria ter chegado até este mês não é prevista: se o limite a conta, aparece no 69.
 - Compra sem parcela há mais de 3 meses: não projeta (o banco parou de mandar, ou foi antecipada ou cancelada).
 - Em Análises e no Alarme de mês futuro, só conta se a última parcela vista conta no Resumo. Série à parte: "previstas", nunca junto das lançadas.
 

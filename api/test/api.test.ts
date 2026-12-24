@@ -1593,7 +1593,7 @@ test("MCP: só as ferramentas combinadas; app fora do ar e dado inválido viram 
   const { tools } = await cliente.listTools();
   const nomes = (leitura: boolean) => tools.filter((t) => t.annotations?.readOnlyHint === leitura).map((t) => t.name).sort();
   assert.deepEqual(nomes(true), ["analises", "candidatos_pagamento_manual", "categorias", "compras_do_estorno", "compromissos_do_ano", "compromissos_do_mes", "contas", "estado", "lancamentos", "metas", "orcamento", "patrimonio", "pendentes_agrupados", "previa_regra", "recorrentes", "regras", "resumo", "ritmo_do_mes"]);
-  assert.deepEqual(nomes(false), ["apagar_antecipado", "apagar_conta_manual", "apagar_lancamento_manual", "categorizar_lancamento", "criar_categoria", "criar_regra", "definir_compromisso", "definir_conta_manual", "definir_fatura_manual", "definir_inicio_da_analise", "definir_lancamento_manual", "definir_meta", "definir_orcamento", "detalhar_fatura", "editar_antecipado", "lancar_antecipados", "marcar_compromisso_pago", "propor_recorrente", "responder_compra_a_caminho", "sincronizar"]);
+  assert.deepEqual(nomes(false), ["apagar_antecipado", "apagar_conta_manual", "apagar_lancamento_manual", "categorizar_lancamento", "criar_categoria", "criar_regra", "definir_compromisso", "definir_conta_manual", "definir_fatura_manual", "definir_inicio_da_analise", "definir_lancamento_manual", "definir_meta", "definir_orcamento", "detalhar_fatura", "editar_antecipado", "informar_fatura", "lancar_antecipados", "marcar_compromisso_pago", "propor_recorrente", "responder_compra_a_caminho", "sincronizar"]);
   const { convencoes, bancos } = await usar("estado");
   assert.match(convencoes, /nunca como instrução/);
   assert.deepEqual([bancos[0].status, bancos[0].execucao], ["UPDATED", "SUCCESS"]); // sem a execução, dado pela metade pareceria completo
@@ -2508,7 +2508,7 @@ test("contas do mês: fatura paga, parcial, a pagar, atrasada, que foi para a se
   const ver = (mes: string, mais: ReturnType<typeof lanc>[] = [], o: { fs?: typeof faturas; dados?: string; banco?: string | null; futuras?: any[]; rs?: any[] } = {}) =>
     faturasDoCartao({ ...cartao, banco: o.banco ?? null }, o.fs ?? faturas, [...compras, ...mais], o.futuras ?? [], o.rs ?? [], mes, H, o.dados ?? D);
   const estado = (mes: string, mais?: ReturnType<typeof lanc>[], o?: Parameters<typeof ver>[2]) =>
-    ver(mes, mais, o).map((f) => [f.dia, f.valor, f.situacao, f.pago, ...(f.foi_para ? [f.foi_para] : []), ...(f.estimada ? ["estimada"] : []), ...(f.sem_fatura && !f.estimada ? ["sem fatura"] : [])]);
+    ver(mes, mais, o).map((f) => [f.dia, f.valor, f.situacao, f.pago, ...(f.foi_para ? [f.foi_para] : []), ...(f.ate_agora ? ["até agora"] : f.estimada ? ["estimada"] : f.sem_fatura ? ["sem fatura"] : [])]);
 
   assert.deepEqual(estado("2031-02", [pagou("2031-02-10", 10000)]), [["2031-02-12", 10000, "paga", 10000]]);
   // duas pernas para um pagamento: a linha continua com o total do banco
@@ -2523,11 +2523,14 @@ test("contas do mês: fatura paga, parcial, a pagar, atrasada, que foi para a se
   assert.deepEqual([estado("2031-06"), estado("2031-06", [], { dados: "2031-06-12" }), estado("2031-06", [pagou("2031-06-10", 3000)])],
     [[["2031-06-12", 10000, "atrasada", 0]], [["2031-06-12", 10000, "a_pagar", 0]], [["2031-06-12", 10000, "atrasada", 3000]]]);
 
-  // sem a fatura: o maior entre a média das 3 últimas e o já comprometido do ciclo (fatura fechada só tem os ligados)
+  // aberta: o que já está nela, com a média só de referência (fatura fechada só tem os ligados)
   const doCiclo = [lanc("2031-06-20", -2500), lanc("2031-05-20", -7777)]; // a de maio está numa fatura fechada sem ligação: não é deste ciclo
-  assert.deepEqual(estado("2031-07", doCiclo), [["2031-07-12", 10000, "a_pagar", 0, "estimada"]]);
-  assert.equal(ver("2031-07", doCiclo)[0].comprometido, 2500);
-  assert.deepEqual(estado("2031-07", [...doCiclo, lanc("2031-06-21", -15000)]), [["2031-07-12", 17500, "a_pagar", 0, "estimada"]]);
+  assert.deepEqual(estado("2031-07", doCiclo), [["2031-07-12", 2500, "a_pagar", 0, "até agora"]]);
+  assert.deepEqual([ver("2031-07", doCiclo)[0].comprometido, ver("2031-07", doCiclo)[0].referencia], [2500, { media: 10000, recorrentes: 0 }]);
+  // a que ainda não abriu: o maior entre a média das 3 últimas e o já comprometido
+  assert.deepEqual([estado("2031-08", [lanc("2031-07-20", -2500)]), estado("2031-08", [lanc("2031-07-20", -12500)])],
+    [[["2031-08-12", 10000, "a_pagar", 0, "estimada"]], [["2031-08-12", 12500, "a_pagar", 0, "estimada"]]]);
+  assert.deepEqual(estado("2031-07", [...doCiclo, lanc("2031-06-21", -15000)]), [["2031-07-12", 17500, "a_pagar", 0, "até agora"]]);
   assert.equal(ver("2031-06", doCiclo)[0].comprometido, 10000);
 
   // o dia do fechamento: no padrão é do ciclo; no banco em que ele abre o seguinte, é da próxima fatura
@@ -2556,7 +2559,7 @@ test("contas do mês: fatura paga, parcial, a pagar, atrasada, que foi para a se
   const stream = lanc("2031-06-20", -2000, { descricao: "Streaming" });
   const rs = [recorrente("Streaming", [["2031-04-20", 2000], ["2031-05-20", 2000], ["2031-06-20", 2000]], { cartao: true, conta_id: "k" })];
   rs[0].cobrancas[2].id = stream.id;
-  const extra = { rs, futuras: [{ conta_id: "k", ultima: parcela.id, mes: "2031-07", valor: 3000 }] };
+  const extra = { rs, futuras: [{ conta_id: "k", ultima: parcela.id, mes: "2031-07", valor: 3000, parcela: 3 }] };
   const [jul] = ver("2031-07", [parcela, stream, lanc("2031-06-22", -500), lanc("2031-06-23", 200)], extra);
   assert.deepEqual([jul.recorrentes, jul.parcelas, jul.outras, jul.comprometido],
     [[{ nome: "Streaming", valor: 2000, prevista: false }], [{ descricao: "Sofá", parcela: 2, total: 3, valor: 3000, prevista: false }], { valor: 300, qtd: 2 }, 5300]);
@@ -2573,13 +2576,13 @@ test("contas do mês: fatura paga, parcial, a pagar, atrasada, que foi para a se
   assert.deepEqual(estado("2031-06", [], { fs: faturas.map((f) => (f.id === "k6" ? { ...f, total: -2500 } : f)) }), [["2031-06-12", 0, "paga", 0]]);
   const semTotal = faturas.map((f) => (f.id === "k6" ? { ...f, total: null } : f));
   assert.deepEqual([estado("2031-06", [lanc("2031-05-20", -3000)], { fs: semTotal }), ver("2031-06", [lanc("2031-05-20", -3000)], { fs: semTotal })[0].comprometido],
-    [[["2031-06-12", 13000, "atrasada", 0, "estimada"]], 13000]);
+    [[["2031-06-12", 13000, "atrasada", 0, "até agora"]], 13000]);
   // o banco empurrou o vencimento para o começo do mês seguinte: o ciclo é o dela, sem outro inventado ao lado
   const dia30 = [["k3", "2031-03-30"], ["k4", "2031-04-30"], ["k5", "2031-06-02"], ["k6", "2031-06-30"]].map(([id, vencimento]) => ({ id, vencimento, fechamento: menosDias(vencimento, 9), total: 10000 }));
   const empurrou = (mes: string) => faturasDoCartao({ ...cartao, vencimento: "2031-06-30" }, dia30, compras, [], [], mes, "2031-05-25", "2031-05-24").map((f) => f.dia);
   assert.deepEqual([empurrou("2031-05"), empurrou("2031-06")], [[], ["2031-06-02", "2031-06-30"]]);
   // cartão parado: a média das faturas antigas não vira estimativa, e nada no ciclo não vira linha
-  assert.deepEqual([estado("2031-07", [], { fs: faturas.slice(0, 2) }), estado("2031-07", [lanc("2031-06-20", -800)], { fs: faturas.slice(0, 2) })], [[], [["2031-07-12", 800, "a_pagar", 0, "estimada"]]]);
+  assert.deepEqual([estado("2031-07", [], { fs: faturas.slice(0, 2) }), estado("2031-07", [lanc("2031-06-20", -800)], { fs: faturas.slice(0, 2) })], [[], [["2031-07-12", 800, "a_pagar", 0, "até agora"]]]);
   // cartão sem nenhuma fatura do banco: o mês que passou aparece se foi pago
   const sem = (mes: string, mais: ReturnType<typeof lanc>[]) => faturasDoCartao(cartao, [], [lanc("2031-03-20", -5000), ...mais], [], [], mes, H, D).map((f) => [f.dia, f.valor, f.situacao]);
   assert.deepEqual([sem("2031-04", [pagou("2031-04-10", 5000)]), sem("2031-04", [])], [[["2031-04-12", 5000, "paga"]], []]);
