@@ -20,8 +20,9 @@ nos totais do topo e no MCP, é a soma de:
 A média das 3 últimas e as recorrentes que ainda vêm aparecem como referência, sem somar. Selo "até agora". Ciclo que ainda não abriu e cartão manual seguem
 como antes ("estimada").
 
-**Todos os cartões conectados**, sem peça de banco: a regra não depende de nada de um banco, e no dia do fechamento ela ficou mais perto do total do que a
-média também nos outros. Nesses, o que faltou no fechamento foi parcela que o banco nunca manda (já no aviso 70).
+**Todos os cartões conectados**, sem peça de banco: a regra não depende de nada de um banco, "até agora" quer dizer o mesmo em todos, e o total informado também vale
+neles. Nem sempre é o número mais perto do fechamento: no cartão do Mercado Pago a média ficou mais perto em 5 dos 11 fechamentos refeitos, em três deles por quase o mesmo
+valor. A média continua à vista, como referência.
 
 ## Uma parcela por fatura
 
@@ -37,7 +38,8 @@ da compra (peça `dataDaParcela`) segue a mesma conta, a partir da 1ª. Fatura c
 | Compras a caminho | nada: não usa as previstas (parcela não aumenta o limite) |
 
 **Corte do ciclo:** no banco com a peça `faturaPrevista`, a compra a confirmar vai para a fatura que o banco prevê (`billForecastDate`). O fechamento da aberta é
-estimado pela distância da última e pode errar um dia. Depois de confirmado o campo muda de sentido: não se usa.
+estimado pela distância da última e erra um ou dois dias quando o vencimento anterior caiu perto de um fim de semana. Nas cópias diárias, toda compra a confirmar do
+Nubank e do Cartão A acabou na fatura prevista; no banco do Cartão B o campo é outra coisa, e ele fica sem a peça. Depois de confirmado o campo pode mudar de sentido: não se usa.
 
 ## Compra adiada ("Pula Compra")
 
@@ -65,13 +67,15 @@ vencimento; só na fatura aberta. Informa-se em "O que tem nela" ou pela ferrame
 
 - **No dia do fechamento**, com a base como estava em cada dia (as cópias diárias só alcançam um fechamento por cartão): no Nubank, igual ao total do banco; no Cartão A,
   diferença de cerca de 1%, por compra do dia do corte e compra que ainda não tinha chegado.
-- Fechamentos mais antigos: só dá para refazer o ciclo com o que se sabe hoje, porque a primeira importação trouxe tudo no mesmo dia. A maioria bate; as que não
-  batem têm lançamento que o banco nunca mandou, compra no dia do corte estimado ou são da época da fatura que não veio.
+- Fechamentos mais antigos: só dá para refazer o ciclo com o que se sabe hoje, porque a primeira importação trouxe tudo no mesmo dia. A maioria bate. No Nubank, as que não batem têm
+  lançamento que o banco pôs numa fatura posterior à da data dele, ou compra perto do corte estimado (é o que `faturaPrevista` evita na compra a confirmar; aqui não se vê, porque
+  ela já está confirmada). No Cartão A, a maior diferença é na fatura depois da que não veio; a causa das outras não foi investigada.
 - No Nubank, a soma da aberta é a mesma dos lançamentos que o próprio banco prevê para ela, e todas as parcelas já vieram.
 - Resumo de todos os meses, PF e PJ: só muda o mês em que uma compra foi adiada, pelo valor dela.
 
 ## O que fica de fora
 
+- O dia "fecha em" da tela continua estimado: pode errar um ou dois dias.
 - Estorno feito depois do total informado: não abate. Informar de novo resolve.
 - Compra a caminho grande sem resposta não está na soma (a pergunta fica no Resumo).
 - Compra a caminho no dia do corte: o dia do fechamento é estimado, e ela pode ir para a fatura vizinha.

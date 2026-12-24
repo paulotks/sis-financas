@@ -25,7 +25,7 @@ precisa. Banco sem peculiaridade não tem entrada no mapa, e isso é o adaptador
 | `semHora` (item 92) | o horário fixo que o banco manda quando não sabe a hora: vira só a data | o banco do Cartão A |
 | `antecipados` (item 92) | aceita lançar a compra antes de ela chegar ([antecipados](antecipados.md)) | o banco do Cartão A |
 | `dataDaParcela` (item 91) | o dia da parcela quando o banco repete a data da compra em todas: a que ainda vai cair passa para o mês dela, e a confirmada também, nas compras de 2026-12-01 em diante | o banco do Cartão A |
-| `faturaPrevista` (item 96) | enquanto a compra está a confirmar, vale a fatura que o banco prevê (`billForecastDate`), não o fechamento estimado | o banco do Cartão A |
+| `faturaPrevista` (item 96) | enquanto a compra está a confirmar, vale a fatura que o banco prevê (`billForecastDate`), não o fechamento estimado | Nubank (260) e o banco do Cartão A |
 | `comprasAdiadas` (item 96) | acha a compra adiada, o crédito e a nova cobrança; a fatura e as `trocas` usam ([fatura-aberta](fatura-aberta.md)) | o banco do Cartão A |
 
 Nesse mesmo banco, `trocas` dá às parcelas da 2ª em diante a categoria da 1ª; ali, ao contrário do Pix no crédito, a regra do usuário vale mais.

@@ -14,6 +14,7 @@ Spec: [fatura-aberta](specs/fatura-aberta.md). Migração 21 (tabela `faturas_in
 - No gasto, a compra adiada conta uma vez, no mês dela (era o V4 do 66): o crédito zerava o gasto até a cobrança voltar.
 - Dá para informar o total que o app do banco mostra, na tela ou pelo MCP (`informar_fatura`); a tela diz quanto falta explicar.
 - Conferido na cópia: no dia do fechamento, igual ao total do banco no Nubank e a cerca de 1% no Cartão A; no Resumo só muda o mês da compra adiada; PJ não muda.
+- Vale para todos os cartões conectados. No do Mercado Pago, a média ficou mais perto do total em 5 dos 11 fechamentos refeitos: ela segue à vista, e dá para informar o total.
 - De fora: ver "O que fica de fora" na spec.
 
 ## Lançamentos antecipados, item 92 (2026-12-23)

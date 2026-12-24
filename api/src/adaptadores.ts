@@ -115,6 +115,7 @@ const ADAPTADORES: Record<string, Adaptador> = {
     nome: "Nubank",
     trocas: pixNoCredito,
     fechamentoAbreOSeguinte: true,
+    faturaPrevista: true,
     diaNaFatura: (data, momento) => diaSeguinte(momento ? diaEmBrasilia(momento, data) : data),
   },
   // o PicPay manda todas as parcelas no dia da compra, com data dela; da 2ª em diante, sem MCC e com a categoria trocada

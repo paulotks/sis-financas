@@ -72,7 +72,10 @@ test("parcela que falta: entra no ciclo dela, uma por fatura, e sai quando chega
 test("ciclo: a fatura que o banco prevê vale mais que o fechamento estimado, só na compra a confirmar do banco com a peça", () => {
   const noLimite = (status: string) => [lanc("2031-07-03", -700, { status, previsao: "2031-07" })];
   const valor = (l: Lanc[], banco: string | null = A) => ver("2031-07", l, { banco, hoje: "2031-07-04" })?.valor ?? 0;
-  assert.deepEqual([valor(noLimite("PENDING")), valor(noLimite("POSTED")), valor(noLimite("PENDING"), "260")], [700, 0, 0]);
+  assert.deepEqual([valor(noLimite("PENDING")), valor(noLimite("POSTED")), valor(noLimite("PENDING"), "260"), valor(noLimite("POSTED"), "260")], [700, 0, 700, 0]);
+  // sem a peça (há banco em que o campo é outra coisa) ou sem saber o banco, vale o dia: 04/07 já é da seguinte
+  const depois = [lanc("2031-07-04", -700, { status: "PENDING", previsao: "2031-07" })];
+  assert.deepEqual([valor(depois), valor(depois, "104"), valor(depois, null)], [700, 0, 0]);
 });
 
 test("compra adiada: soma na fatura seguinte até a nova cobrança chegar, e ela a substitui", () => {
@@ -226,6 +229,13 @@ test("na API e no MCP: a fatura aberta, o total informado (trocar, apagar, recus
   const naLista = (await usar("compromissos_do_mes", { mes })).compromissos.find((l: any) => l.ate_agora);
   assert.deepEqual([naLista.valor, naLista.so_referencia, naLista.compras_adiadas, "conta_id" in naLista, "banco_nao_mandou_a_fatura" in naLista],
     [480.5, { media_das_3_ultimas: 80, recorrentes_que_ainda_vem: 0 }, [{ descricao: "Loja Verde", valor: 400 }], false, false]);
+
+  // antecipado depois do momento informado soma, pela hora dele; o de antes já estava no total
+  const lancou = await chamar("POST", "/api/lancamentos/antecipados", { conta_id: cartao, compras: [
+    { data: dia(-6), hora: "09:30", valor: 1000, descricao: "Padaria Teste" }, { data: dia(-6), hora: "08:30", valor: 500, descricao: "Banca Teste" }] });
+  assert.equal(lancou.status, 200, JSON.stringify(lancou.d));
+  assert.deepEqual([(await linha()).valor, (await linha()).informada.falta_explicar], [49050, 4550]);
+  db.prepare("DELETE FROM lancamentos WHERE id LIKE 'antecipado-%'").run();
 
   // recusas: futuro, de antes de abrir, dia que não existe, zero, campo a mais, fatura fechada, a que não abriu e PJ
   const status = async (u: string, corpo: object) => (await chamar("PUT", u, corpo)).status;
