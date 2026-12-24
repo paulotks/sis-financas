@@ -626,8 +626,8 @@ function conferirDataDoAntecipado(data: string) {
   if (data < maisDias(hoje, -DIAS_PARA_ANTECIPAR)) throw erro400(`a compra de ${data} é de mais de ${DIAS_PARA_ANTECIPAR} dias atrás: confira o ano`);
 }
 const compraAntecipada = (d: CamposAntecipado) => ({ data: d.data, hora: d.hora, valor: d.valor, parcelas: d.parcelas, final: d.cartao_final, nome: d.descricao });
-/** Como veio ao lançar, cada versão que uma edição trocou, e a compra de que ele disse ser diferente: é com isto que o print repetido se compara. */
-type Print = ReturnType<typeof compraAntecipada> & { versoes: ReturnType<typeof compraAntecipada>[]; outra?: string };
+/** Como veio ao lançar, cada versão que uma edição trocou, e as compras de que ele disse ser diferente: é com isto que o print repetido se compara. */
+type Print = ReturnType<typeof compraAntecipada> & { versoes: ReturnType<typeof compraAntecipada>[]; outra?: string[] };
 const idDoAntecipado = (params: unknown) => {
   const { id } = z.object({ id: z.string().min(1).max(100) }).parse(params);
   ouNaoEncontrado(db.prepare("SELECT 1 FROM antecipados WHERE id = ?").get(id), "lançamento antecipado");
@@ -647,10 +647,10 @@ const antecipadosAbertos = (pessoa: string) => db.prepare(
 
 /**
  * Várias de uma vez; uma inválida derruba todas. A que já está lançada não se grava de novo (print repetido); a parecida com uma já lançada volta
- * sem gravar. As duas só entram com o id da que a resposta mostrou em `outra_compra`. A que o banco já mandou junta na hora.
+ * sem gravar. As duas só entram com os ids de todas as parecidas em `outra_compra`: faltou uma, volta com todas. A que o banco já mandou junta na hora.
  */
 app.post("/api/lancamentos/antecipados", async (req): Promise<AntecipadosLancados> => {
-  const { conta_id, compras } = z.object({ conta_id: uuid, compras: z.array(camposAntecipado.extend({ outra_compra: z.string().min(1).max(100).optional() }).strict()).min(1).max(100) }).strict().parse(req.body);
+  const { conta_id, compras } = z.object({ conta_id: uuid, compras: z.array(camposAntecipado.extend({ outra_compra: z.array(z.string().min(1).max(100)).max(100).optional() }).strict()).min(1).max(100) }).strict().parse(req.body);
   const conta = ouNaoEncontrado(db.prepare("SELECT ct.tipo, cx.banco FROM contas ct LEFT JOIN conexoes cx ON cx.item_id = ct.item_id WHERE ct.id = ?").get(conta_id) as { tipo: string; banco: string | null } | undefined, "conta");
   if (conta.tipo !== "CREDIT" || !aceitaAntecipado(conta.banco)) throw erro400("esta conta não aceita lançamento antecipado: só cartão conectado de banco que demora a mandar as compras");
   for (const c of compras) conferirDataDoAntecipado(c.data);
@@ -663,7 +663,7 @@ app.post("/api/lancamentos/antecipados", async (req): Promise<AntecipadosLancado
       const { versoes, outra, ...lido } = JSON.parse(print) as Print;
       return [lido, ...versoes, hoje].map((v) => ({ ...v, id: hoje.id, outra }));
     }));
-    const novos = compras.flatMap((c, i) => (iguais[i] || parecidas[i] ? [] : [{ ...c, diferente_de: confirmadas[i] }])).map((c) => {
+    const novos = compras.flatMap((c, i) => (iguais[i] || parecidas[i].length ? [] : [{ ...c, diferente_de: confirmadas[i] }])).map((c) => {
       const id = `antecipado-${crypto.randomUUID()}`, parcelada = c.parcelas > 1;
       db.prepare(
         `INSERT INTO lancamentos (id, conta_id, data, descricao_original, descricao, valor_centavos, tipo, status, categoria_id, categoria_manual, parcela, total_parcelas)
@@ -674,9 +674,9 @@ app.post("/api/lancamentos/antecipados", async (req): Promise<AntecipadosLancado
     });
     if (novos.length) (conciliar(conta_id), reaplicarRegras());
     return {
-      gravados: novos.map((n) => lerLancamento(n.id)), confirmadas: novos.flatMap((n) => (n.diferente_de ? [{ id: n.id, diferente_de: lerLancamento(n.diferente_de) }] : [])),
+      gravados: novos.map((n) => lerLancamento(n.id)), confirmadas: novos.flatMap((n) => (n.diferente_de.length ? [{ id: n.id, diferente_de: n.diferente_de.map(lerLancamento) }] : [])),
       ja_existiam: iguais.flatMap((id) => (id ? [lerLancamento(id)] : [])),
-      parecidas: compras.flatMap(({ outra_compra: _, ...compra }, i) => (parecidas[i] ? [{ compra, com: lerLancamento(parecidas[i]) }] : [])),
+      parecidas: compras.flatMap(({ outra_compra: _, ...compra }, i) => (parecidas[i].length ? [{ compra, com: parecidas[i].map(lerLancamento) }] : [])),
     };
   });
 });

@@ -98,7 +98,7 @@ export function FormAntecipado({ l, cartoes, categorias, onPronto }: { l?: Lanca
   const parcelasOk = Number.isInteger(n) && n >= 1 && n <= 48, finalOk = !final || /^\d{4}$/.test(final);
   const pronto = !!contaId && !!data && centavos > 0 && !!descricao.trim() && parcelasOk && finalOk;
   const salvar = useMutation({
-    mutationFn: async (outra_compra: string | undefined) => {
+    mutationFn: async (outra_compra: string[] | undefined) => {
       const d: EdicaoAntecipado = { data, hora: hora || null, valor: centavos, parcelas: n, cartao_final: final || null, categoria_id: categoria };
       if (l) {
         // a descrição só vai se mudou: a editada na lista é a que a compra do banco herda
@@ -106,11 +106,11 @@ export function FormAntecipado({ l, cartoes, categorias, onPronto }: { l?: Lanca
         return r.antecipado?.situacao === "juntado" ? "Salvo, e já juntei com a compra do banco." : "Lançamento salvo.";
       }
       const { gravados: [novo], parecidas, ja_existiam } = await api.lancarAntecipados(contaId, [{ ...d, descricao: descricao.trim(), outra_compra }]);
-      if (!novo) return { igual: !parecidas[0], com: parecidas[0]?.com ?? ja_existiam[0] };
+      if (!novo) return { igual: !parecidas[0], com: parecidas[0]?.com ?? [ja_existiam[0]] };
       return novo.antecipado?.situacao === "juntado" ? "O banco já tinha mandado esta compra: juntei com ela." : "Lançado. Quando o banco mandar, a compra dele toma o lugar.";
     },
     onSuccess: (texto) => {
-      if (typeof texto !== "string") return; // igual a uma já lançada, ou parecida: a pergunta fica no formulário
+      if (typeof texto !== "string") return onPronto(""); // igual a uma já lançada, ou parecida: a pergunta fica no formulário, e o aviso do lançamento anterior sai
       if (!l) (setHora(""), setDescricao(""), setValor(""), setParcelas("1"), setCategoria(null));
       onPronto(texto);
     },
@@ -137,8 +137,11 @@ export function FormAntecipado({ l, cartoes, categorias, onPronto }: { l?: Lanca
       </div>
       {salvar.data && typeof salvar.data !== "string" && (
         <div className="aviso alerta" role="alert">
-          Não lancei: {salvar.data.igual ? "já está lançada" : "parece a que já está lançada"}, {salvar.data.com.descricao}, {dinheiro(salvar.data.com.valor_centavos)}, de {dataCurta(salvar.data.com.data)}{salvar.data.com.compra_em?.slice(10)}.{" "}
-          <button type="button" className="link" disabled={salvar.isPending} onClick={() => salvar.mutate((salvar.data as { com: Lancamento }).com.id)}>É outra compra: lançar</button>
+          Não lancei: {salvar.data.igual ? "já está lançada" : salvar.data.com.length > 1 ? "parece uma destas, já lançadas" : "parece a que já está lançada"}
+          <ul>
+            {salvar.data.com.map((c) => <li key={c.id}>{c.descricao}, {dinheiro(c.valor_centavos)}, de {dataCurta(c.data)}{c.compra_em?.slice(10)}</li>)}
+          </ul>
+          <button type="button" className="link" disabled={salvar.isPending} onClick={() => salvar.mutate((salvar.data as { com: Lancamento[] }).com.map((c) => c.id))}>É outra compra: lançar</button>
         </div>
       )}
       {salvar.error && <div className="aviso erro" role="alert">{salvar.error.message}</div>}

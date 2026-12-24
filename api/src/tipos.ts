@@ -71,12 +71,12 @@ export interface Antecipado {
   atrasado: boolean; // esperando há mais de 15 dias: a soma continua até o Paulo decidir
   oficial: { id: string; data: string; descricao: string; valor_centavos: number } | null;
 }
-/** O que lançar vários devolve: os que já existiam não se gravam de novo, nem os parecidos com um já lançado, a não ser com o id dele em `outra_compra`. */
+/** O que lançar vários devolve: os que já existiam não se gravam de novo, nem os parecidos com algum já lançado, a não ser com os ids de todos eles em `outra_compra`. */
 export interface AntecipadosLancados {
   gravados: Lancamento[];
-  confirmadas: { id: string; diferente_de: Lancamento }[]; // das gravadas, as que só entraram porque ele disse que não eram a já lançada
+  confirmadas: { id: string; diferente_de: Lancamento[] }[]; // das gravadas, as que só entraram porque ele disse que não eram as já lançadas
   ja_existiam: Lancamento[];
-  parecidas: { compra: { data: string; hora: string | null; descricao: string; valor: number; parcelas: number; cartao_final: string | null; categoria_id: number | null }; com: Lancamento }[];
+  parecidas: { compra: { data: string; hora: string | null; descricao: string; valor: number; parcelas: number; cartao_final: string | null; categoria_id: number | null }; com: Lancamento[] }[]; // `com`: todas, a mais próxima primeiro
 }
 /** De todos os meses, para a faixa do Resumo. */
 export interface AntecipadosAbertos {

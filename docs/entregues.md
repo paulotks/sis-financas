@@ -10,7 +10,7 @@ Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ve
 Spec: [antecipados](specs/antecipados.md). Migração 20 (tabelas `antecipados` e `antecipados_separados`, só acrescenta).
 
 - A IA lê o print da fatura do Cartão A e, com o ok, lança as compras pelo MCP (uma inválida derruba todas; repetir o print não
-  duplica, nem depois de editar; a igual ou parecida com uma já lançada só com o ok e o id dela). Cada uma já soma no mês, uma
+  duplica, nem depois de editar; a igual ou parecida com uma já lançada só com o ok e os ids de todas as parecidas). Cada uma já soma no mês, uma
   parcela só, com categoria e o selo "antecipado". Também dá para lançar na tela, em Lançamentos.
 - Quando a do banco chega, o app junta sozinho: fica a do banco, com o que foi editado à mão. Se não é certeza, não junta: pede para conferir e, até lá, só a do
   banco soma. Separar não volta a juntar o mesmo par, nem se a Pluggy recriar a compra.

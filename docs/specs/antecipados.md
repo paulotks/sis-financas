@@ -49,10 +49,10 @@ Roda em toda sincronização e em toda gravação de antecipado, sempre do zero 
 9. Lançar o que já chegou junta na hora. Lançar de novo o que já foi lançado (mesmo dia, valor e parcelas, e a mesma hora ou, sem ela, o mesmo nome) não
    grava e diz qual era; conta quantas há, então duas iguais no print são duas. Compara com o print original, com cada versão que uma edição trocou **e** com o que está hoje: editar loja, valor,
    data ou hora não faz o print parecer novo, nem depois de juntar ou separar.
-10. **Parecida com uma já lançada** (1 minuto, nome cortado, centavos): não grava, e a resposta traz as duas. É a mesma faixa da dúvida, mas com as duas horas
-    só até 5 minutos. As outras da chamada são gravadas. Depois do ok do Paulo, a compra vai de novo com o id da já lançada em `outra_compra` (na tela, "É outra compra: lançar").
-    Sem ele, ou com o de outra, recusa e mostra. A resposta diz de qual ela é diferente (`confirmadas`). A **segunda compra idêntica**, lançada sozinha, entra
-    pelo mesmo caminho, com o id da que veio em `ja_existiam`. O id fica guardado em `print`: repetir a chamada confirmada não grava outra.
+10. **Parecida com alguma já lançada** (1 minuto, nome cortado, centavos): não grava, e a resposta traz todas as parecidas, a mais próxima primeiro. É a mesma faixa da dúvida, mas com as duas horas
+    só até 5 minutos. As outras da chamada são gravadas. Depois do ok do Paulo, a compra vai de novo com os ids de todas elas em `outra_compra` (na tela, "É outra compra: lançar"
+    manda as que estavam à vista). Faltou uma, ou surgiu outra no meio, recusa e mostra de novo. A resposta diz de quais ela é diferente (`confirmadas`). A **segunda compra idêntica**, lançada sozinha, entra
+    pelo mesmo caminho, com o id da que veio em `ja_existiam`. Os ids ficam guardados em `print`: repetir a chamada confirmada não grava outra.
 
 ## Compras a caminho
 

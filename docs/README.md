@@ -5,7 +5,8 @@ Comece por aqui. Como mexer nestes arquivos (abrir, especificar, entregar um ite
 ## Onde estamos
 
 - **Em andamento:** nada.
-- **Parado esperando um fato:** 12, 65 e 66 esperam a próxima virada de fatura; 93, a 12ª parcela de uma compra em 12x (até outubro de 2027).
+- **Parado esperando um fato:** 12, 65 e 66 esperam a próxima virada de fatura; 93, a 12ª parcela de uma compra em 12x (até outubro de 2027); 94 e 95, a primeira
+  compra do Cartão A que sumir ou for recriada.
 - **Próximo:** escolher entre os que precisam de spec ([backlog](backlog.md), grupo 2).
 
 ## Arquivos

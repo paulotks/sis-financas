@@ -346,14 +346,14 @@ test("T3: print relido um pouco diferente não grava calado: diz com qual parece
   const relidas = [compra(-1, "10:01", 15, "Cantina Sol"), compra(-1, null, 22, "Mercadinho"), compra(-1, "12:00", 33.33, "Loja", { parcelas: 3 })];
   const antes = await total();
   const r = (await chamar("POST", "/api/lancamentos/antecipados", { conta_id: CARTAO, compras: [...relidas, compra(-1, "18:00", 9, "Nova")] })).d;
-  assert.deepEqual([r.gravados.map((l: any) => l.descricao), r.ja_existiam, r.parecidas.map((p: any) => [p.compra.descricao, p.com.descricao])],
+  assert.deepEqual([r.gravados.map((l: any) => l.descricao), r.ja_existiam, r.parecidas.map((p: any) => [p.compra.descricao, ...p.com.map((c: any) => c.descricao)])],
     [["Nova"], [], [["Cantina Sol", "Cantina Sol"], ["Mercadinho", "Mercadinho da Vila"], ["Loja", "Loja"]]]);
   assert.equal((await total()).soma, antes.soma + 9);
   // pelo MCP, com a confirmação; repetir depois não grava outra vez
   const pedido = { conta_id: CARTAO, compras: [{ data: dia(-1), hora: "10:01", descricao: "Cantina Sol", valor_da_parcela: 15 }] };
   const sem = await usar("lancar_antecipados", pedido);
-  assert.deepEqual([sem.gravados.length, sem.parecidas[0].com.descricao, /outra_compra/.test(sem.falta)], [0, "Cantina Sol", true]);
-  const confirmada = { ...pedido, compras: [{ ...pedido.compras[0], outra_compra: sem.parecidas[0].com.id }] };
+  assert.deepEqual([sem.gravados.length, sem.parecidas[0].com[0].descricao, /outra_compra/.test(sem.falta)], [0, "Cantina Sol", true]);
+  const confirmada = { ...pedido, compras: [{ ...pedido.compras[0], outra_compra: sem.parecidas[0].com.map((c: any) => c.id) }] };
   assert.equal((await usar("lancar_antecipados", confirmada)).gravados.length, 1);
   assert.deepEqual([(await usar("lancar_antecipados", confirmada)).ja_existiam.length, (await total()).soma], [1, antes.soma + 24]);
   // iguais de verdade: as duas no mesmo print, ou uma a mais num print que mostra as duas
@@ -577,7 +577,7 @@ test("cancelada e recomprada igual: a nova junta com o antecipado novo e a cance
       assert.deepEqual([await situacao(a.id), (await total()).soma], ["sumiu", 0], onde);
     }
     let b: any;
-    const nova = async () => { [b] = (await lancar(compra(dia2, a2, 80, "Loja Azul", a1 === "10:00" && a2 === "10:03" ? { outra_compra: a.id } : {}))).gravados; assert.ok(b, onde); };
+    const nova = async () => { [b] = (await lancar(compra(dia2, a2, 80, "Loja Azul", a1 === "10:00" && a2 === "10:03" ? { outra_compra: [a.id] } : {}))).gravados; assert.ok(b, onde); };
     if (!depois) await nova();
     lista = [ANTIGA, oficial("o2", dia2, o2, 80, { nome: LOJA })];
     for (let i = 0; i < 2; i++) (await sync(), assert.deepEqual([await situacao(a.id), (await total()).soma], ["sumiu", 80], onde));
@@ -597,7 +597,7 @@ test("recriada com outro id continua reconhecida: outro nome, com outra compra i
   const n1 = await um("n1");
   assert.deepEqual([n1.juntou?.id, n1.categoria_id, n1.notas, (await um("o2")).juntou?.id, await um("o1"), (await total()).soma], [a.id, 3, "minha nota", b.id, undefined, 160]);
   // a mesma hora com outro antecipado idêntico esperando: não dá para saber se é a recriada ou a compra dele; nada dobra, e pergunta
-  const { gravados: [c] } = await lancar(compra(-4, "10:00", 80, "Loja Azul", { outra_compra: a.id }));
+  const { gravados: [c] } = await lancar(compra(-4, "10:00", 80, "Loja Azul", { outra_compra: [a.id] }));
   lista = [ANTIGA, oficial("n2", -4, "10:00", 80, { nome: "OUTRO NOME" }), lista[2]];
   await sync();
   assert.deepEqual([(await um("n2")).juntou?.id, await situacao(a.id), (await total()).soma], [c.id, "sumiu", 160]);
@@ -629,14 +629,14 @@ test("\"não é esta\" e a compra do banco some: a que vem depois não junta cal
 
 test("parecida ou idêntica: só grava com o id da que a resposta mostrou; repetir a confirmada não grava outra", async () => {
   const { gravados: [a, outra] } = await lancar(compra(-1, "10:00", 15, "Cantina Sol"), compra(-2, "18:00", 9, "Banca"));
-  const pedir = (hora: string | undefined, outra_compra?: unknown) => usar("lancar_antecipados", { conta_id: CARTAO, compras: [{ data: dia(-1), hora, descricao: "Cantina Sol", valor_da_parcela: 15, outra_compra }] });
-  assert.ok((await pedir("10:02", true)).erro); // a marca solta não vale mais
+  const pedir = (hora: string | undefined, ...ids: (string | undefined)[]) => usar("lancar_antecipados", { conta_id: CARTAO, compras: [{ data: dia(-1), hora, descricao: "Cantina Sol", valor_da_parcela: 15, ...(ids[0] && { outra_compra: ids }) }] });
+  for (const solta of [true, a.id]) assert.ok((await usar("lancar_antecipados", { conta_id: CARTAO, compras: [{ data: dia(-1), hora: "10:02", descricao: "Cantina Sol", valor_da_parcela: 15, outra_compra: solta }] })).erro);
   for (const errado of [undefined, outra.id, "antecipado-inventado"]) {
     const r = await pedir("10:02", errado);
-    assert.deepEqual([r.gravados.length, r.parecidas[0].com.id, r.falta.includes("outra_compra")], [0, a.id, true], String(errado));
+    assert.deepEqual([r.gravados.length, r.parecidas[0].com[0].id, r.falta.includes("outra_compra")], [0, a.id, true], String(errado));
   }
   const r = await pedir("10:02", a.id), [b] = r.gravados;
-  assert.deepEqual([r.gravados.length, r.confirmadas.map((c: any) => [c.id, c.diferente_de.id, c.diferente_de.compra_em])], [1, [[b.id, a.id, `${dia(-1)} 10:00`]]]);
+  assert.deepEqual([r.gravados.length, r.confirmadas.map((c: any) => [c.id, ...c.diferente_de.flatMap((d: any) => [d.id, d.compra_em])])], [1, [[b.id, a.id, `${dia(-1)} 10:00`]]]);
   for (const marca of [a.id, undefined]) assert.deepEqual((await pedir("10:02", marca)).ja_existiam.map((l: any) => l.id), [b.id]);
 
   // idêntica: mesma hora, ou sem hora e mesmo nome
@@ -650,9 +650,40 @@ test("parecida ou idêntica: só grava com o id da que a resposta mostrou; repet
     for (let i = 0; i < 2; i++) assert.deepEqual((await pedir(hora, c.id)).ja_existiam.map((l: any) => l.id), [d.id]);
     await chamar("PATCH", `/api/lancamentos/antecipados/${d.id}`, { descricao: "Nome Certo", valor: 1600 }); // nem depois de editar
     assert.deepEqual((await pedir(hora, c.id)).ja_existiam.map((l: any) => l.id), [d.id]);
-    const [e] = (await pedir(hora, d.id)).gravados; // a terceira, a partir da segunda
+    const falta = await pedir(hora, d.id); // a terceira: a segunda sozinha não basta, a primeira também é igual
+    assert.deepEqual([falta.gravados.length, falta.parecidas[0].com.map((l: any) => l.id).sort()], [0, [c.id, d.id].sort()]);
+    const [e] = (await pedir(hora, d.id, c.id)).gravados;
     assert.ok(e, "a terceira idêntica entra");
-    assert.deepEqual([(await pedir(hora, d.id)).ja_existiam[0].id, (await lancs()).length], [e.id, 3]);
+    assert.deepEqual([(await pedir(hora, c.id, d.id)).ja_existiam[0].id, (await lancs()).length], [e.id, 3]);
+  }
+});
+
+test("com duas parecidas, mostra as duas, a mais próxima primeiro, e só grava com os ids das duas; surgiu outra, pergunta de novo", async () => {
+  const LOJA_LONGA = "Cantina Bela Vista";
+  const casos: [string, object, object, { hora?: string; descricao: string }][] = [
+    ["sem hora, a do mesmo dia é a mais próxima", compra(-2, "12:50", 30, LOJA_LONGA), compra(-1, "12:50", 30, LOJA_LONGA), { descricao: "Cantina" }],
+    ["com hora, a 1 e a 3 minutos", compra(-1, "10:00", 30, LOJA_LONGA), compra(-1, "10:04", 30, LOJA_LONGA), { hora: "10:03", descricao: LOJA_LONGA }],
+  ];
+  for (const [onde, longe, perto, lida] of casos) for (const ordem of [[longe, perto], [perto, longe]]) for (const via of ["api", "mcp"]) {
+    db.exec("DELETE FROM lancamentos");
+    const ids: string[] = [];
+    /** Lança, confirmando as parecidas que já houver. */
+    const lancarOutra = async (c: object) => (await lancar({ ...c, outra_compra: (await lancs()).map((x) => x.id) })).gravados[0];
+    for (const c of ordem) ids.push((await lancarOutra(c)).id);
+    const [l, p] = ordem[0] === longe ? ids : [...ids].reverse(), caso = `${onde}, ${via}, ${ordem[0] === longe ? "a longe antes" : "a perto antes"}`;
+    const pedir = async (...outra: string[]) => via === "api"
+      ? (await chamar("POST", "/api/lancamentos/antecipados", { conta_id: CARTAO, compras: [{ ...lida, data: dia(-1), valor: 3000, outra_compra: outra }] })).d
+      : usar("lancar_antecipados", { conta_id: CARTAO, compras: [{ ...lida, data: dia(-1), valor_da_parcela: 30, outra_compra: outra }] });
+    const com = (r: any) => [r.gravados.length, r.parecidas?.[0]?.com.map((c: any) => c.id)];
+    for (const outra of [[], [l], [p]]) assert.deepEqual(com(await pedir(...outra)), [0, [p, l]], caso);
+    // outra parecida lançada entre a pergunta e a resposta
+    const nova = await lancarOutra(compra(-1, "10:02", 31, LOJA_LONGA));
+    const surgiu = await pedir(p, l);
+    assert.deepEqual([com(surgiu)[0], [...com(surgiu)[1]].sort()], [0, [l, p, nova.id].sort()], caso);
+    const gravou = await pedir(l, nova.id, p), usados = gravou.confirmadas[0].diferente_de.map((c: any) => c.id);
+    assert.deepEqual([gravou.gravados.length, usados.length], [1, 3], caso);
+    for (let i = 0; i < 2; i++) assert.deepEqual((await pedir(...[...usados].reverse())).ja_existiam.map((c: any) => c.id), [gravou.gravados[0].id], caso); // repetida, em qualquer ordem
+    assert.equal((await lancs()).length, 4, caso);
   }
 });
 

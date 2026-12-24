@@ -215,29 +215,44 @@ export function conciliar(contaId: string) {
  * Compara o print com o que já está lançado. `existentes` traz cada antecipado como veio do print e, depois, como está hoje (o mesmo id): a edição
  * não pode fazer o print parecer novo.
  * `iguais` = mesmo dia, valor e parcelas, e a mesma hora ou, sem ela num dos lados, o mesmo nome. Um para um: a segunda compra igual é outra
- * compra. `parecidas` = das que sobraram, a que pode ser uma leitura diferente da mesma. Nem uma nem outra se grava, a não ser que `outra` traga
- * justamente o id dela: o Paulo viu as duas e disse que é outra compra (`confirmadas`). A gravada guarda esse `outra`, e é por ele que a chamada
- * confirmada, se repetida, se reconhece. Por posição, o id ou nulo.
+ * compra. `parecidas` = todas as que podem ser uma leitura diferente da mesma, da mais próxima à menos. Nada disso se grava, a não ser que `outra`
+ * traga os ids de todas: o Paulo viu cada uma e disse que é outra compra (`confirmadas`). Faltou uma, voltam todas. A gravada guarda esse `outra`, e
+ * é por ele que a chamada confirmada, se repetida, se reconhece. Por posição.
  */
-export function jaLancadas(novas: (Lida & { outra?: string })[], existentes: (Lida & { id: string; outra?: string })[]) {
+export function jaLancadas(novas: (Lida & { outra?: string[] })[], existentes: (Lida & { id: string; outra?: string[] })[]) {
   let livres = existentes;
   type Nova = (typeof novas)[number]; type Existente = (typeof existentes)[number];
   const iguais: (string | null)[] = novas.map(() => null), mesmoNome = (n: Lida, e: Lida) => chaveDe(n.nome) === chaveDe(e.nome);
   const mesma = (n: Lida, e: Lida, porHora: boolean) =>
     n.data === e.data && n.valor === e.valor && n.parcelas === e.parcelas && (!n.final || !e.final || n.final === e.final) &&
     (porHora ? n.hora !== null && n.hora === e.hora : (n.hora === null || e.hora === null) && mesmoNome(n, e));
-  const repetida = (n: Lida, e: Lida) => mesma(n, e, true) || mesma(n, e, false);
-  // primeiro a já confirmada e a que ele viu; depois mesma hora e mesmo nome, para duas no mesmo minuto não trocarem de lugar
-  for (const serve of [(n: Nova, e: Existente) => !!n.outra && e.outra === n.outra && repetida(n, e), (n: Nova, e: Existente) => e.id === n.outra && repetida(n, e),
-    (n: Nova, e: Existente) => mesma(n, e, true) && mesmoNome(n, e), (n: Nova, e: Existente) => mesma(n, e, true), (n: Nova, e: Existente) => mesma(n, e, false)])
+  const repetida = (n: Lida, e: Lida) => mesma(n, e, true) || mesma(n, e, false), ids = (x?: string[]) => [...new Set(x)].sort().join("|");
+  const jaConfirmada = (n: Nova, e: Existente) => !!n.outra?.length && ids(n.outra) === ids(e.outra) && repetida(n, e);
+  // primeiro a já confirmada e as que ele viu; depois mesma hora e mesmo nome, para duas no mesmo minuto não trocarem de lugar
+  const passos = [jaConfirmada, (n: Nova, e: Existente) => !!n.outra?.includes(e.id) && repetida(n, e),
+    (n: Nova, e: Existente) => mesma(n, e, true) && mesmoNome(n, e), (n: Nova, e: Existente) => mesma(n, e, true), (n: Nova, e: Existente) => mesma(n, e, false)];
+  const repetiu = new Set<number>(); // a chamada confirmada, de novo
+  for (const serve of passos)
     novas.forEach((n, i) => {
       const e = iguais[i] ? undefined : livres.find((x) => serve(n, x));
-      if (e) (iguais[i] = e.id, livres = livres.filter((x) => x.id !== e.id));
+      if (e) (iguais[i] = e.id, livres = livres.filter((x) => x.id !== e.id), serve === jaConfirmada && repetiu.add(i));
     });
-  // o print do mesmo app repete a hora: com as duas horas, só a poucos minutos é releitura (a mesma loja todo dia não é)
-  const releitura = (n: Lida, e: Lida) => relacao(n, e) !== null && !(n.hora && e.hora && minutosEntre(n, e) > MINUTOS_CERTOS);
-  const parecidas = novas.map((n, i) => (iguais[i] ? null : livres.find((e) => releitura(n, e))?.id ?? null));
-  const confirmadas = novas.map((n, i) => (n.outra && (iguais[i] ?? parecidas[i]) === n.outra ? n.outra : null));
-  const semConfirmar = (ids: (string | null)[]) => ids.map((id, i) => (confirmadas[i] ? null : id));
-  return { iguais: semConfirmar(iguais), parecidas: semConfirmar(parecidas), confirmadas };
+  /** As que podem ser a mesma, pela versão mais próxima de cada uma. O print do mesmo app repete a hora: com as duas, só a poucos minutos é releitura. */
+  const proximas = (n: Nova, igual: string | null) => {
+    const ordem = new Map<string, number[]>(), sobram = new Set(livres);
+    for (const e of existentes) {
+      const r = (sobram.has(e) || e.id === igual) && !(n.hora && e.hora && minutosEntre(n, e) > MINUTOS_CERTOS) ? relacao(n, e) : null;
+      if (r && (!ordem.has(e.id) || comparar(r.ordem, ordem.get(e.id)!) < 0)) ordem.set(e.id, r.ordem);
+    }
+    return [...ordem].sort((x, y) => comparar(x[1], y[1])).map(([id]) => id);
+  };
+  const saida = { iguais: [] as (string | null)[], parecidas: [] as string[][], confirmadas: [] as string[][] };
+  novas.forEach((n, i) => {
+    const igual = repetiu.has(i) || (iguais[i] && !n.outra?.includes(iguais[i])) ? iguais[i] : null;
+    const todas = igual ? [] : proximas(n, iguais[i]), viu = todas.every((id) => n.outra?.includes(id));
+    saida.iguais.push(igual);
+    saida.parecidas.push(viu ? [] : todas);
+    saida.confirmadas.push(viu ? todas : []);
+  });
+  return saida;
 }
