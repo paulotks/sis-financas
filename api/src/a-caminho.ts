@@ -24,7 +24,7 @@ export interface Resposta { data: string; aumento: number; parceladas: Parcelada
 
 export const totalDasParceladas = (ps: Parcelada[]) => ps.reduce((s, p) => s + p.valor * p.parcelas, 0);
 
-type Aberto = { data: string; dia: string; aumento: number; valor: number; r: Resposta | undefined; pendentes: Parcelada[]; antecipado: number; folga: number };
+type Aberto = { data: string; desde: string; dia: string; aumento: number; valor: number; r: Resposta | undefined; pendentes: Parcelada[]; antecipado: number; folga: number };
 const mesmaParcelada = (p: Parcelada, c: Chegada) => p.parcelas === c.parcelas && Math.abs(p.valor * p.parcelas - c.valor) <= p.parcelas ** 2; // a 1ª leva os centavos da divisão
 
 /**
@@ -49,17 +49,17 @@ export function aumentosACaminho(leituras: Leitura[], chegadas: Chegada[], respo
       const j = pendentes.findIndex((p) => mesmaParcelada(p, c));
       if (j >= 0) pendentes.splice(j, 1);
     }
-    return [{ data, dia: maisDias(data, -1), aumento, valor, r, pendentes, antecipado: 0, folga: RUIDO }];
+    return [{ data, desde: mudancas[i - 1].data, dia: maisDias(data, -1), aumento, valor, r, pendentes, antecipado: 0, folga: RUIDO }];
   });
   const incertos = descontarAntecipados(abertos, mudancas, antecipados);
-  return abertos.flatMap(({ data, dia, aumento, valor: antes, r, pendentes, antecipado, folga }) => {
+  return abertos.flatMap(({ data, desde, dia, aumento, valor: antes, r, pendentes, antecipado, folga }) => {
     const valor = antes - antecipado;
     if (valor <= folga) return [];
     const aVista = valor - totalDasParceladas(pendentes);
     const espera = !r && (valor > LIMITE_DA_PERGUNTA || (antes > LIMITE_DA_PERGUNTA && incertos.has(data)));
     const noMes = Math.min(valor, (aVista > RUIDO ? aVista : 0) + pendentes.reduce((s, p) => s + p.valor, 0));
     return {
-      data, dia, aumento, antecipado, valor, espera,
+      data, desde, dia, aumento, antecipado, valor, espera,
       resposta: r ? { compra: r.parceladas !== null, parceladas: r.parceladas ?? [] } : null,
       soma: espera || (r && !r.parceladas) ? 0 : noMes,
     };

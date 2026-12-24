@@ -139,6 +139,7 @@ export interface Parcelada {
 /** Aumento do limite usado que os lançamentos ainda não explicam. Centavos, positivos. */
 export interface AumentoDoLimite {
   data: string; // dia da leitura do limite; com a conta, é a chave da resposta
+  desde: string; // a leitura anterior com outro valor: o aumento cobre tudo o que veio depois dela
   dia: string; // a véspera: o dia (e o mês) em que conta como gasto
   aumento: number; // o do intervalo inteiro
   antecipado: number; // a parte que lançamentos antecipados já explicam: fora de valor e de soma

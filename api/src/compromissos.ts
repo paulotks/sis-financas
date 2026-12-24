@@ -125,7 +125,7 @@ export interface LancadoNoCartao {
 export interface FaturaInformada { mes: string; valor: number; visto_em: string }
 /** O que só a fatura aberta usa, deste cartão. */
 export interface SobreAAberta {
-  aCaminho?: { dia: string; soma: number }[]; // os aumentos do limite que os lançamentos não explicam
+  aCaminho?: { desde: string; dia: string; soma: number }[]; // os aumentos do limite que os lançamentos não explicam
   informadas?: FaturaInformada[];
 }
 interface Ciclo {
@@ -284,9 +284,10 @@ export function faturasDoCartao(
       if (comprometido <= 0 && !media && !aVirDela && !lida) return [];
       const base = { ...linha, ate_agora: true, referencia: { media: media || null, recorrentes: aVirDela } };
       if (!lida) return [{ ...base, valor: Math.max(0, comprometido), situacao: vencida ? "atrasada" : "a_pagar" }];
-      // só compra feita depois (a parcela é de compra de antes). Com só o dia, a do próprio dia já estava no total: na dúvida, soma a menos
+      // só compra feita depois (a parcela é de compra de antes). Com só o dia, a do próprio dia já estava no total: na dúvida, soma a menos.
+      // O aumento do limite cobre desde a leitura anterior: se ela não é de um dia depois do informado, pode ter compra que já estava no total
       const depois = -somar(dela.filter((l) => l.valor < 0 && (l.parcela ?? 1) <= 1 && !creditoDaVolta.has(l.id) && (l.feita_em ?? l.data) > lida.visto_em).map((l) => l.valor))
-        + somar(aCaminhoDela.filter((a) => a.dia > lida.visto_em).map((a) => a.soma));
+        + somar(aCaminhoDela.filter((a) => a.desde > lida.visto_em).map((a) => a.soma));
       const valor = lida.valor + depois;
       return [{ ...base, valor, informada: { valor: lida.valor, visto_em: lida.visto_em, depois, falta_explicar: valor - comprometido },
         situacao: pago >= valor - RUIDO ? "paga" : vencida ? "atrasada" : "a_pagar" }];

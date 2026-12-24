@@ -16,6 +16,7 @@ const { app } = await import("../src/server.js");
 const { db } = await import("../src/db.js");
 const { reaplicarRegras } = await import("../src/categorizar.js");
 const { faturasDoCartao } = await import("../src/compromissos.js");
+const { aumentosACaminho } = await import("../src/a-caminho.js");
 const { faltasDosCartoes, parcelasPrevistas } = await import("../src/faltas.js");
 const { criarServidor } = await import("../src/mcp.js");
 const { somarMes } = await import("../src/ritmo.js");
@@ -92,8 +93,28 @@ test("compra adiada: soma na fatura seguinte até a nova cobrança chegar, e ela
   assert.deepEqual([dela([credito]), dela([compra, credito, { ...fin, descricao: "FIN Outra Loja" }])], [[0, 0], [0, 0]]);
 });
 
+/** A volta que não casa, para uma compra de 900,00 adiada com crédito em `credito`: [dia, valor, parcelas], a data em dias depois dele. */
+const NAO_CASAM: [string, number, number, number][] = [["1 centavo", 0, -90001, 1], ["juros", 0, -90300, 1], ["parcelada", 0, -30000, 3], ["antes da compra", -3, -90000, 1], ["fora do prazo", 76, -90000, 1]];
+
+test("compra adiada com volta que não casa: não soma ao lado dela, e a outra adiada continua", () => {
+  const nova = { fatura_id: "k7" }, fs = [...faturas, { id: "k7", vencimento: "2031-07-12", fechamento: "2031-07-03", total: null as unknown as number }];
+  const adiada = (nome: string, valor: number) => [lanc("2031-05-20", -valor, { fatura_id: "k6", descricao: `${nome}   .CIDADE  BRA` }), lanc("2031-05-22", valor, { fatura_id: "k6", descricao: "CREDITO PULA COMPRA" })];
+  const azul = adiada("Loja Azul", 90000), verde = adiada("Loja Verde", 5000);
+  for (const [caso, dias, valor, vezes] of NAO_CASAM) {
+    const dia = new Date(Date.parse("2031-05-22") + dias * 86_400_000).toISOString().slice(0, 10);
+    // as parcelas todas nesta fatura, para ver a soma inteira
+    const fins = Array.from({ length: vezes }, (_, i) => lanc(dia, valor, { ...nova, descricao: "FIN Loja Azul   .CIDADE", ...(vezes > 1 && { parcela: i + 1, total_parcelas: vezes, compra: dia }) }));
+    const so = ver("2031-07", [...azul, ...fins], { fs }), duas = ver("2031-07", [...azul, ...verde, ...fins], { fs });
+    assert.deepEqual([so.valor, so.adiadas.length], [-valor * vezes, 0], caso);
+    assert.deepEqual([duas.valor, duas.adiadas], [-valor * vezes + 5000, [{ descricao: "Loja Verde   .CIDADE  BRA", valor: 5000 }]], caso);
+  }
+  // as duas voltaram, uma certa e outra não
+  const certa = lanc("2031-05-22", -5000, { ...nova, descricao: "FIN Loja Verde" }), errada = lanc("2031-05-22", -90300, { ...nova, descricao: "FIN Loja Azul" });
+  assert.deepEqual([ver("2031-07", [...azul, ...verde, certa, errada], { fs }).valor, ver("2031-07", [...azul, ...verde, certa], { fs }).valor], [95300, 95000]);
+});
+
 test("a caminho: só a parte do ciclo aberto; média e recorrentes ficam de referência", () => {
-  const sobre = { aCaminho: [{ dia: "2031-06-02", soma: 100 }, { dia: "2031-06-20", soma: 200 }, { dia: "2031-06-24", soma: 0 }] };
+  const sobre = { aCaminho: [{ desde: "2031-06-01", dia: "2031-06-02", soma: 100 }, { desde: "2031-06-19", dia: "2031-06-20", soma: 200 }, { desde: "2031-06-23", dia: "2031-06-24", soma: 0 }] };
   const f = ver("2031-07", [lanc("2031-06-10", -1000)], { sobre });
   assert.deepEqual([f.valor, f.a_caminho, f.ate_agora, f.estimada, f.referencia], [1200, 200, true, false, { media: 10000, recorrentes: 0 }]);
   assert.deepEqual([ver("2031-08", [], { sobre }).a_caminho, ver("2031-08", [], { sobre }).ate_agora], [0, false]);
@@ -109,7 +130,11 @@ test("total informado: substitui o cálculo, soma só compra feita depois e most
   assert.deepEqual(ler([lanc("2031-06-20", -700, { feita_em: "2031-06-20 11:59" })]), [50000, 0, 19300]);
   assert.deepEqual(ler([lanc("2031-06-20", -700, { feita_em: "2031-06-20" })]), [50000, 0, 19300]);
   assert.deepEqual(ler([lanc("2031-06-22", -700, { parcela: 3, total_parcelas: 3, compra: "2031-04-22" }), lanc("2031-06-23", 200)]), [50000, 0, 19500]);
-  assert.deepEqual(ler([], { aCaminho: [{ dia: "2031-06-20", soma: 100 }, { dia: "2031-06-21", soma: 50 }] }), [50050, 50, 19900]);
+  assert.deepEqual(ler([], { aCaminho: [{ desde: "2031-06-20", dia: "2031-06-20", soma: 100 }, { desde: "2031-06-21", dia: "2031-06-21", soma: 50 }] }), [50050, 50, 19900]);
+  // o limite ficou parado de antes do informado até depois dele: o aumento pode ser de compra que já estava no total
+  const limite = (saldos: number[]) => ({ aCaminho: aumentosACaminho(saldos.map((saldo, i) => ({ data: `2031-06-${18 + i}`, saldo })), [], [], H) });
+  assert.deepEqual(ler([], limite([30000, 30000, 30000, 30000, 30000, 40000])), [50000, 0, 10000]);
+  assert.deepEqual(ler([], limite([30000, 30000, 30000, 35000, 35000, 45000])), [60000, 10000, 15000]);
   assert.deepEqual(ler([lanc("2031-06-11", -30000)]), [50000, 0, -10000]); // o app conhece mais
   // o banco mandou o total: vale o dele; e o informado de outro mês não mexe nesta
   assert.deepEqual(ler([], {}, { fs: [...faturas, { id: "k7", vencimento: "2031-07-12", fechamento: "2031-07-03", total: 61000 }], hoje: "2031-07-05" }), [61000, undefined, undefined]);
@@ -157,7 +182,7 @@ test("Pula Compra: a compra é gasto uma vez, no mês dela; crédito e volta sae
   };
   const volta = (conta: string, extra: Record<string, string | number> = {}) => {
     grava(conta, "fin", "2030-04-02", -90000, "FIN LOJA AZUL               .CIDADE", extra);
-    grava(conta, "iof", "2030-04-02", -155, "IOF ADICIONAL PARCELADO", { categoria_pluggy: "Tax on financial operations" });
+    grava(conta, "iof", "2030-04-02", -230, "IOF ADICIONAL PARCELADO", { categoria_pluggy: "Tax on financial operations" });
   };
   const a = novoCartao("380");
   par(a);
@@ -165,11 +190,11 @@ test("Pula Compra: a compra é gasto uma vez, no mês dela; crédito e volta sae
   volta(a);
   reaplicarRegras();
   assert.deepEqual([nomes().fin, nomes().iof, nomes().compra], ["Transferência entre contas", "Impostos e taxas", "Compras"]);
-  assert.deepEqual([await gasto("2030-03"), await gasto("2030-04"), reaplicarRegras().length], [90000, 155, 0]);
+  assert.deepEqual([await gasto("2030-03"), await gasto("2030-04"), reaplicarRegras().length], [90000, 230, 0]);
   // regra do usuário com o nome da loja não separa as pernas
   db.prepare("INSERT INTO regras (padrao, categoria_id) VALUES ('loja azul', ?)").run(categoria("Lazer"));
   reaplicarRegras();
-  assert.deepEqual([nomes().compra, nomes().fin, await gasto("2030-04")], ["Lazer", "Transferência entre contas", 155]);
+  assert.deepEqual([nomes().compra, nomes().fin, await gasto("2030-04")], ["Lazer", "Transferência entre contas", 230]);
   db.prepare("DELETE FROM regras WHERE padrao = 'loja azul'").run();
 
   // uma perna decidida à mão que ainda conta: nenhuma das duas sai, e a soma continua com a compra uma vez
@@ -178,11 +203,11 @@ test("Pula Compra: a compra é gasto uma vez, no mês dela; crédito e volta sae
     par(a, qual === "credito" ? { categoria_id: categoria("Lazer"), categoria_manual: 1 } : {});
     volta(a, qual === "fin" ? { categoria_id: categoria("Lazer"), categoria_manual: 1 } : {});
     reaplicarRegras();
-    assert.deepEqual([nomes()[qual], nomes()[qual === "fin" ? "credito" : "fin"], await gasto("2030-03"), await gasto("2030-04")], ["Lazer", "Compras", 90000, 155]);
+    assert.deepEqual([nomes()[qual], nomes()[qual === "fin" ? "credito" : "fin"], await gasto("2030-03"), await gasto("2030-04")], ["Lazer", "Compras", 90000, 230]);
   }
   // uma perna já ignorada: a outra sai também
   limpar(); par(a, { ignorado: 1 }); volta(a); reaplicarRegras();
-  assert.deepEqual([nomes().fin, await gasto("2030-03") + await gasto("2030-04")], ["Transferência entre contas", 90155]);
+  assert.deepEqual([nomes().fin, await gasto("2030-03") + await gasto("2030-04")], ["Transferência entre contas", 90230]);
   // crédito sem a compra; volta de outra loja; outro banco e banco que ainda não se sabe: como estava
   limpar(); grava(a, "credito", "2030-04-02", 90000, "CREDITO PULA COMPRA"); reaplicarRegras();
   assert.equal(nomes().credito, "Compras");
@@ -192,9 +217,22 @@ test("Pula Compra: a compra é gasto uma vez, no mês dela; crédito e volta sae
     limpar(); const outro = novoCartao(banco); par(outro); volta(outro); reaplicarRegras();
     assert.deepEqual([nomes().credito, nomes().fin], ["Compras", "Compras"], String(banco));
   }
+  // a volta que não casa: a compra conta uma vez, e a outra adiada (que casa, ou ainda não voltou) segue no par dela
+  const total = async () => { let s = 0; for (const m of ["2030-03", "2030-04", "2030-05", "2030-06"]) s += await gasto(m); return s; };
+  for (const [caso, dias, valor, vezes] of NAO_CASAM) for (const outra of ["nenhuma", "esperando", "voltou"]) {
+    limpar(); par(a);
+    const quando = new Date(Date.parse("2030-04-02") + (dias === -3 ? -6 : dias) * 86_400_000).toISOString().slice(0, 10); // 1 dia antes da compra
+    for (let i = 1; i <= vezes; i++) grava(a, `fin${i}`, vezes > 1 ? `2030-0${3 + i}-02` : quando, valor, "FIN LOJA AZUL", vezes > 1 ? { parcela: i, total_parcelas: vezes } : {});
+    if (outra !== "nenhuma") {
+      grava(a, "compraB", "2030-03-29", -5000, "LOJA VERDE"); grava(a, "creditoB", "2030-04-02", 5000, "CREDITO PULA COMPRA");
+      if (outra === "voltou") grava(a, "finB", "2030-04-02", -5000, "FIN LOJA VERDE");
+    }
+    reaplicarRegras();
+    assert.deepEqual([await total(), nomes().credito, nomes().fin1, nomes().creditoB], [-valor * vezes + (outra === "nenhuma" ? 0 : 5000), "Compras", "Compras", outra === "nenhuma" ? undefined : "Transferência entre contas"], `${caso}, ${outra}`);
+  }
   // duas compras iguais, um crédito: um par só
   limpar(); par(a); grava(a, "compra2", "2030-03-29", -90000, "LOJA AZUL               .CIDADE   BRA"); volta(a); reaplicarRegras();
-  assert.deepEqual([await gasto("2030-03"), await gasto("2030-04")], [180000, 155]);
+  assert.deepEqual([await gasto("2030-03"), await gasto("2030-04")], [180000, 230]);
   limpar();
 });
 

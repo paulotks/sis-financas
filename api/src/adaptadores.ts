@@ -294,27 +294,44 @@ const DIAS_PARA_VOLTAR = 62; // a volta é da fatura seguinte
 
 /**
  * "Pula Compra" do PicPay: o crédito "CREDITO PULA COMPRA" tira a compra da fatura, e ela volta na seguinte como "FIN <começo do nome>", com o
- * mesmo valor, datada do dia do crédito, mas que só chega depois que essa fatura fecha. Um para um. Sem a compra do crédito, ou com um FIN do
- * mesmo valor que não se sabe de quem é, não há par.
+ * mesmo valor, datada do dia do crédito, mas que só chega depois que essa fatura fecha. Um para um. Primeiro os pares completos; o crédito que
+ * sobra fica à espera da volta, a não ser que já haja um FIN que pode ser a dela e não casou (outro valor, parcelado, fora do prazo ou de nome
+ * que não é de nenhuma compra adiada): aí não há par, senão a compra e o FIN contariam os dois.
  * ponytail: só a compra à vista; adiar uma parcela não tem caso.
  */
 function pulaCompra(movimentos: MovimentoDoCartao[]): CompraAdiada[] {
   const texto = (m: MovimentoDoCartao) => (m.descricao_original ?? "").toLowerCase().replace(/\s+/g, " ").trim();
   const dias = (de: MovimentoDoCartao, ate: MovimentoDoCartao) => (Date.parse(ate.dia) - Date.parse(de.dia)) / 86_400_000;
+  const aVista = (m: MovimentoDoCartao) => (m.total_parcelas ?? 1) <= 1;
+  const temONome = (fin: MovimentoDoCartao, compra: MovimentoDoCartao) => texto(compra).startsWith(texto(fin).slice(4));
   const emOrdem = [...movimentos].sort((a, b) => a.dia.localeCompare(b.dia) || a.id.localeCompare(b.id));
   const voltas = emOrdem.filter((m) => m.valor_centavos < 0 && /^fin /.test(texto(m)));
-  const compras = emOrdem.filter((m) => m.valor_centavos < 0 && (m.total_parcelas ?? 1) <= 1 && !voltas.includes(m));
-  const usados = new Set<string>();
-  return emOrdem.filter((m) => m.valor_centavos > 0 && /^credito pula compra\b/.test(texto(m))).flatMap((credito) => {
-    const mesmoValor = (m: MovimentoDoCartao) => !usados.has(m.id) && m.conta_id === credito.conta_id && m.valor_centavos === -credito.valor_centavos;
-    const candidatas = compras.filter((m) => mesmoValor(m) && dias(m, credito) >= 0 && dias(m, credito) <= DIAS_PARA_ADIAR);
-    const possiveis = voltas.filter((m) => mesmoValor(m) && dias(credito, m) <= DIAS_PARA_VOLTAR && candidatas.some((c) => dias(c, m) >= 0));
-    const daVolta = (c: MovimentoDoCartao) => possiveis.find((m) => texto(c).startsWith(texto(m).slice(4)));
-    const compra = candidatas.findLast(daVolta) ?? candidatas.at(-1), volta = compra && daVolta(compra);
-    if (!compra || (possiveis.length && !volta)) return [];
-    for (const m of [compra, volta]) if (m) usados.add(m.id);
-    return [{ compra: compra.id, credito: credito.id, volta: volta?.id ?? null }];
-  });
+  const compras = emOrdem.filter((m) => m.valor_centavos < 0 && aVista(m) && !voltas.includes(m));
+  const creditos = emOrdem.filter((m) => m.valor_centavos > 0 && /^credito pula compra\b/.test(texto(m))).map((credito) => ({
+    credito,
+    candidatas: compras.filter((m) => m.conta_id === credito.conta_id && m.valor_centavos === -credito.valor_centavos && dias(m, credito) >= 0 && dias(m, credito) <= DIAS_PARA_ADIAR),
+  }));
+  const usados = new Set<string>(), pares: CompraAdiada[] = [];
+  const formar = (compra: MovimentoDoCartao, credito: MovimentoDoCartao, volta?: MovimentoDoCartao) => {
+    for (const m of [compra, credito, volta]) if (m) usados.add(m.id);
+    pares.push({ compra: compra.id, credito: credito.id, volta: volta?.id ?? null });
+  };
+  for (const { credito, candidatas } of creditos) {
+    const daVolta = (c: MovimentoDoCartao) => voltas.find((m) => !usados.has(m.id) && m.conta_id === c.conta_id && aVista(m) && m.valor_centavos === c.valor_centavos &&
+      dias(c, m) >= 0 && dias(credito, m) <= DIAS_PARA_VOLTAR && temONome(m, c));
+    const compra = candidatas.findLast((c) => !usados.has(c.id) && daVolta(c));
+    if (compra) formar(compra, credito, daVolta(compra));
+  }
+  const semPar = voltas.filter((m) => !usados.has(m.id));
+  for (const { credito, candidatas } of creditos) {
+    const livres = candidatas.filter((c) => !usados.has(c.id));
+    if (usados.has(credito.id) || !livres.length) continue;
+    // o FIN com o nome de outra compra adiada é dela, e não atrapalha esta; o bem anterior à compra não é volta de nenhuma destas
+    const podeSerDela = (m: MovimentoDoCartao) => m.conta_id === credito.conta_id && dias(livres[0], m) >= -DIAS_PARA_ADIAR &&
+      (livres.some((c) => temONome(m, c)) || !creditos.some((o) => o.candidatas.some((c) => c.conta_id === m.conta_id && temONome(m, c))));
+    if (!semPar.some(podeSerDela)) formar(livres.at(-1)!, credito);
+  }
+  return pares;
 }
 
 /**

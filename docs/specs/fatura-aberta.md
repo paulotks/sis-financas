@@ -47,7 +47,9 @@ O cliente do Cartão A adia uma compra. Chegam três linhas: a compra e um créd
 da fatura seguinte, vem **datada do dia do crédito** e só chega depois que essa fatura fecha. Mais um IOF pequeno.
 
 - **Par** (peça `comprasAdiadas`, só naquele banco, nunca com o banco desconhecido): crédito com o texto dele + compra à vista do mesmo valor até 31 dias antes. A cobrança entra no par pelo mesmo valor
-  e pelo nome. Um para um. Sem a compra, ou com uma cobrança do mesmo valor e outro nome, não há par: fica tudo como estava.
+  e pelo nome. Um para um. Sem a compra não há par: fica tudo como estava.
+- **Cobrança que não casa** (outro valor, parcelada, fora do prazo ou com nome que não é de nenhuma compra adiada): também não há par, nem o crédito fica à espera. O crédito volta a abater
+  e a cobrança a somar, e o total conta a compra uma vez, no mês da cobrança. Com o nome de outra compra adiada, só essa outra fica sem par.
 - **No gasto:** crédito e nova cobrança são movimento interno, acima das regras; a compra conta uma vez, no mês dela. O IOF segue gasto. Perna decidida à mão
   que ainda conta deixa a outra contando também: a soma fica certa.
 - **Na fatura:** a compra entra no ciclo seguinte ao do crédito até a cobrança chegar, e ela a substitui, mesmo sem a ligação com a fatura.
@@ -59,7 +61,8 @@ O total que o app do banco mostra, com o dia e a hora em que foi visto (sem isso
 vencimento; só na fatura aberta. Informa-se em "O que tem nela" ou pela ferramenta `informar_fatura`. Repetir troca; apagar volta ao cálculo.
 
 - Substitui o cálculo e soma **só compra feita depois** daquele momento. A de antes que chega atrasada já está nele, assim como parcela, compra adiada e crédito.
-- Compra do mesmo dia sem hora, e a caminho do mesmo dia: não soma. Na dúvida, a menos.
+- Compra do mesmo dia sem hora: não soma. A caminho: só o aumento cuja leitura anterior (a última com outro valor) é de um dia depois do informado; antes disso ele pode ter
+  compra que já estava no total. Na dúvida, a menos.
 - **Falta explicar** = informado − o que o app conhecia. Negativo = o app conhece mais.
 - O banco mandou o total da fechada: vale o do banco.
 
