@@ -10,18 +10,20 @@ Item feito sai do backlog e entra **no topo** deste arquivo, no mesmo commit (ve
 Spec: [antecipados](specs/antecipados.md). Migração 20 (tabelas `antecipados` e `antecipados_separados`, só acrescenta).
 
 - A IA lê o print da fatura do Cartão A e, com o ok, lança as compras pelo MCP (uma inválida derruba todas; repetir o print não
-  duplica, nem depois de editar; a parecida com uma já lançada só com o ok). Cada uma já soma no mês, uma
+  duplica, nem depois de editar; a igual ou parecida com uma já lançada só com o ok e o id dela). Cada uma já soma no mês, uma
   parcela só, com categoria e o selo "antecipado". Também dá para lançar na tela, em Lançamentos.
 - Quando a do banco chega, o app junta sozinho: fica a do banco, com o que foi editado à mão. Se não é certeza, não junta: pede para conferir e, até lá, só a do
   banco soma. Separar não volta a juntar o mesmo par, nem se a Pluggy recriar a compra.
 - Compras a caminho: o antecipado desconta do aumento a compra inteira (parcela × N). O aumento todo explicado some, com a pergunta.
-- Compra que o banco tira depois de juntada (cancelada?): o antecipado não volta a somar sozinho; pede para apagar ou dizer "Continua valendo".
+- Compra que o banco tira depois de juntada (cancelada?): o antecipado não volta a somar sozinho; pede para apagar ou dizer "Continua valendo". Comprou de novo igual: a nova
+  é do antecipado novo.
 - O MCP recusa campo que não conhece, em todas as ferramentas.
 - 15 dias sem chegar: aviso no Resumo e na linha; continua somando.
 - Junto: a compra do Cartão A sem hora mostrava "às 19:00", um horário que o banco inventa (peça `semHora`).
 - Conferido na cópia: compras já existentes trocadas por antecipados e devolvidas em ordem, ao contrário e pela metade. Nenhuma juntou errado, o total dos
   lançamentos não mudou em nenhum passo, e sem antecipado as respostas de PF, PJ e dos outros bancos são as mesmas de antes (menos o "19:00").
-  Mais um sorteio de compras fictícias em `antecipados.puro.test.ts` (`SORTEIO=20000` roda o longo).
+  Mais um sorteio de compras fictícias em `antecipados.puro.test.ts` (`SORTEIO=20000` roda o longo), e outro em
+  `antecipados.test.ts` em que o banco cancela, recria e a compra se repete igual.
 - De fora: ver "O que fica de fora" na spec.
 
 ## Parcelas futuras com a data da compra, item 91 (2026-12-23)

@@ -81,7 +81,7 @@ web/src/
 - Saída campo a campo, nunca a linha inteira: número da conta e `bruto` não saem. Dinheiro em **reais** só nessa borda.
 - Sem conectar banco, apagar, trocar PF/PJ, bens, responder se a conta usa cofrinho, encerrar meta, ligá-la a uma posição ou marcar lançamento como ignorado: muda os totais e fica só na tela (o teste confere a lista de ferramentas). PF é o padrão.
 - **Exceção: conta e lançamento manual** (item 84, `docs/specs/lote-8.md`): o MCP faz tudo o que a tela faz, inclusive criar e apagar a conta manual (com PF/PJ) e o lançamento manual. **Apagar é em duas etapas:** a primeira chamada devolve o que vai sumir (conta: quantos lançamentos e o total; lançamento: descrição e valor), a segunda só apaga repetindo esses números. Não conte com o agente perguntar antes. Vale só para o que é manual: conta e lançamento do banco continuam sem apagar pelo MCP.
-- **Antecipado** (item 92): o MCP lança (várias; uma inválida derruba todas, a parecida com uma já lançada volta sem gravar e só entra com `outra_compra`, depois do ok), edita e apaga em duas etapas, como no manual. **Juntar e separar ficam só na tela.**
+- **Antecipado** (item 92): o MCP lança (várias; uma inválida derruba todas, a igual ou parecida com uma já lançada volta sem gravar e só entra, depois do ok, com o id **dela** em `outra_compra`: não troque por um `true`, a IA o usaria sem perguntar), edita e apaga em duas etapas, como no manual. **Juntar e separar ficam só na tela.**
 - Recorrente: o MCP só **propõe** (`propor_recorrente`, coluna `proposta`); nada muda até o Paulo aceitar na tela. Nunca ligue o MCP ao `PUT /api/recorrentes`.
 - Compra a caminho: o MCP só diz quais são as parceladas, com o resto à vista (`responder_compra_a_caminho`); "não é compra" e desfazer ficam na tela, e a API recusa o MCP por cima de "não é compra" (`pelo_mcp`).
 - Conta à mão (Contas do mês): o MCP cria e edita (`definir_compromisso`) e marca ou desfaz o pago (`marcar_compromisso_pago`); **não apaga** (o teste confere).
@@ -120,11 +120,12 @@ web/src/
   anterior. Queda vale zero e crédito **não entra** na conta: na dúvida, soma a menos. Não tente casar compra com aumento nem usar a hora dela (não prevê a leitura).
   `aumentos` nulo = não dá para saber, nunca zero.
 - **Antecipados** (`antecipados.ts`, spec em `docs/specs/antecipados.md`): só no banco com a peça `antecipados`. É uma linha de `lancamentos`
-  (`antecipado-<uuid>`, `bruto` nulo, sempre a 1ª parcela), então soma sem SQL novo; a tabela `antecipados` guarda hora, final, o par e o `print` original
-  (nunca editado: é com ele que a repetição se compara).
+  (`antecipado-<uuid>`, `bruto` nulo, sempre a 1ª parcela), então soma sem SQL novo; a tabela `antecipados` guarda hora, final, o par e o `print` (como veio,
+  mais cada versão que a edição trocou: é com ele que a repetição se compara).
   `conciliar` refaz os pares em toda sincronização (depois de `removerSumidos`) e em toda gravação. Com par, firme ou em dúvida, a oficial soma e o
-  antecipado fica `REMOVIDO`. Só casa com compra à vista ou 1ª parcela. Dúvida nunca vira par firme sozinha; par separado não volta. Oficial já
-  juntada que some do banco = `conferir` 2: não soma até o Paulo decidir. A faixa da dúvida (`relacao`) foi medida na história: não alargue sem medir. Em compras a
+  antecipado fica `REMOVIDO`. Só casa com compra à vista ou 1ª parcela. Dúvida nunca vira par firme sozinha; par separado não volta. Oficial
+  do par que some do banco = `conferir` 2: não soma até o Paulo decidir. Substituta dela, só a do mesmo instante (`recriadas`), nunca por loja e valor:
+  seria a recompra de outro antecipado, e somaria em dobro. A faixa da dúvida (`relacao`) foi medida na história: não alargue sem medir. Em compras a
   caminho ele **não é compra que chegou** (não encerra dias): desconta parcela × N do aumento.
 - **Contas do mês** (`compromissos.ts`, spec em `docs/specs/lote-7.md`): só PF, sem conta oculta, lente de caixa (pelo vencimento, no
   mês em que o dinheiro sai), **nunca soma** em Resumo, Orçamento, alarme, Análises, metas ou patrimônio, e não muda categoria nem lançamento

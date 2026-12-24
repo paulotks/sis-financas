@@ -626,6 +626,8 @@ function conferirDataDoAntecipado(data: string) {
   if (data < maisDias(hoje, -DIAS_PARA_ANTECIPAR)) throw erro400(`a compra de ${data} é de mais de ${DIAS_PARA_ANTECIPAR} dias atrás: confira o ano`);
 }
 const compraAntecipada = (d: CamposAntecipado) => ({ data: d.data, hora: d.hora, valor: d.valor, parcelas: d.parcelas, final: d.cartao_final, nome: d.descricao });
+/** Como veio ao lançar, cada versão que uma edição trocou, e a compra de que ele disse ser diferente: é com isto que o print repetido se compara. */
+type Print = ReturnType<typeof compraAntecipada> & { versoes: ReturnType<typeof compraAntecipada>[]; outra?: string };
 const idDoAntecipado = (params: unknown) => {
   const { id } = z.object({ id: z.string().min(1).max(100) }).parse(params);
   ouNaoEncontrado(db.prepare("SELECT 1 FROM antecipados WHERE id = ?").get(id), "lançamento antecipado");
@@ -645,10 +647,10 @@ const antecipadosAbertos = (pessoa: string) => db.prepare(
 
 /**
  * Várias de uma vez; uma inválida derruba todas. A que já está lançada não se grava de novo (print repetido); a parecida com uma já lançada volta
- * sem gravar, até vir com `outra_compra`; a que o banco já mandou junta na hora.
+ * sem gravar. As duas só entram com o id da que a resposta mostrou em `outra_compra`. A que o banco já mandou junta na hora.
  */
 app.post("/api/lancamentos/antecipados", async (req): Promise<AntecipadosLancados> => {
-  const { conta_id, compras } = z.object({ conta_id: uuid, compras: z.array(camposAntecipado.extend({ outra_compra: z.boolean().default(false) }).strict()).min(1).max(100) }).strict().parse(req.body);
+  const { conta_id, compras } = z.object({ conta_id: uuid, compras: z.array(camposAntecipado.extend({ outra_compra: z.string().min(1).max(100).optional() }).strict()).min(1).max(100) }).strict().parse(req.body);
   const conta = ouNaoEncontrado(db.prepare("SELECT ct.tipo, cx.banco FROM contas ct LEFT JOIN conexoes cx ON cx.item_id = ct.item_id WHERE ct.id = ?").get(conta_id) as { tipo: string; banco: string | null } | undefined, "conta");
   if (conta.tipo !== "CREDIT" || !aceitaAntecipado(conta.banco)) throw erro400("esta conta não aceita lançamento antecipado: só cartão conectado de banco que demora a mandar as compras");
   for (const c of compras) conferirDataDoAntecipado(c.data);
@@ -657,21 +659,24 @@ app.post("/api/lancamentos/antecipados", async (req): Promise<AntecipadosLancado
       `SELECT l.id, l.data, an.hora, -l.valor_centavos AS valor, COALESCE(l.total_parcelas, 1) AS parcelas, an.cartao_final AS final, l.descricao_original AS nome, an.print
        FROM antecipados an JOIN lancamentos l ON l.id = an.id WHERE l.conta_id = ?`,
     ).all(conta_id) as unknown as (Omit<Compra, "classe"> & { print: string })[];
-    const { iguais, parecidas } = jaLancadas(compras.map(compraAntecipada), [...existentes.map((e) => ({ id: e.id, ...(JSON.parse(e.print) as ReturnType<typeof compraAntecipada>) })), ...existentes]);
-    const falta = (i: number) => parecidas[i] !== null && !compras[i].outra_compra;
-    const novos = compras.filter((_, i) => !iguais[i] && !falta(i)).map((c) => {
+    const { iguais, parecidas, confirmadas } = jaLancadas(compras.map((c) => ({ ...compraAntecipada(c), outra: c.outra_compra })), existentes.flatMap(({ print, ...hoje }) => {
+      const { versoes, outra, ...lido } = JSON.parse(print) as Print;
+      return [lido, ...versoes, hoje].map((v) => ({ ...v, id: hoje.id, outra }));
+    }));
+    const novos = compras.flatMap((c, i) => (iguais[i] || parecidas[i] ? [] : [{ ...c, diferente_de: confirmadas[i] }])).map((c) => {
       const id = `antecipado-${crypto.randomUUID()}`, parcelada = c.parcelas > 1;
       db.prepare(
         `INSERT INTO lancamentos (id, conta_id, data, descricao_original, descricao, valor_centavos, tipo, status, categoria_id, categoria_manual, parcela, total_parcelas)
          VALUES (?, ?, ?, ?, ?, ?, 'DEBIT', 'POSTED', ?, ?, ?, ?)`,
       ).run(id, conta_id, c.data, c.descricao, c.descricao, -c.valor, c.categoria_id, c.categoria_id === null ? 0 : 1, parcelada ? 1 : null, parcelada ? c.parcelas : null);
-      db.prepare("INSERT INTO antecipados (id, hora, cartao_final, print) VALUES (?, ?, ?, ?)").run(id, c.hora, c.cartao_final, JSON.stringify(compraAntecipada(c)));
-      return id;
+      db.prepare("INSERT INTO antecipados (id, hora, cartao_final, print) VALUES (?, ?, ?, ?)").run(id, c.hora, c.cartao_final, JSON.stringify({ ...compraAntecipada(c), versoes: [], outra: c.outra_compra } satisfies Print));
+      return { id, diferente_de: c.diferente_de };
     });
     if (novos.length) (conciliar(conta_id), reaplicarRegras());
     return {
-      gravados: novos.map(lerLancamento), ja_existiam: iguais.flatMap((id) => (id ? [lerLancamento(id)] : [])),
-      parecidas: compras.flatMap(({ outra_compra: _, ...compra }, i) => (falta(i) ? [{ compra, com: lerLancamento(parecidas[i]!) }] : [])),
+      gravados: novos.map((n) => lerLancamento(n.id)), confirmadas: novos.flatMap((n) => (n.diferente_de ? [{ id: n.id, diferente_de: lerLancamento(n.diferente_de) }] : [])),
+      ja_existiam: iguais.flatMap((id) => (id ? [lerLancamento(id)] : [])),
+      parecidas: compras.flatMap(({ outra_compra: _, ...compra }, i) => (parecidas[i] ? [{ compra, com: lerLancamento(parecidas[i]) }] : [])),
     };
   });
 });
@@ -682,6 +687,8 @@ app.patch("/api/lancamentos/antecipados/:id", async (req): Promise<Lancamento> =
   if (d.data) conferirDataDoAntecipado(d.data);
   const parcelas = d.parcelas ?? l.total_parcelas ?? 1;
   return transacao(() => {
+    const antes = { data: l.data, hora: l.compra_em!.slice(11) || null, valor: -l.valor_centavos, parcelas: l.total_parcelas ?? 1, final: l.cartao_final, nome: l.descricao_original! };
+    db.prepare("UPDATE antecipados SET print = json_insert(print, '$.versoes[#]', json(?)) WHERE id = ?").run(JSON.stringify(antes satisfies Print["versoes"][number]), l.id);
     db.prepare(
       `UPDATE lancamentos SET data = ?, valor_centavos = ?, parcela = ?, total_parcelas = ?, descricao_original = COALESCE(?, descricao_original), descricao = COALESCE(?, descricao),
          atualizado_em = datetime('now','localtime') WHERE id = ?`,

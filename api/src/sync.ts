@@ -1,7 +1,7 @@
 import { agora, centavos, db, transacao } from "./db.js";
 import { env } from "./env.js";
 import { codigoDoBanco, dataDaParcela, type ParcelaDoBanco } from "./adaptadores.js";
-import { conciliar, trocarOficial } from "./antecipados.js";
+import { conciliar, recriadas, trocarOficial } from "./antecipados.js";
 import { carregarRegras, reaplicarRegras, sugerirCategoria } from "./categorizar.js";
 import { registrarSaldos } from "./patrimonio.js";
 import { ErroPluggy, pluggy, type PConta, type PInvestimento, type PItem, type PReserva, type PTransacao } from "./pluggy.js";
@@ -199,7 +199,8 @@ function listaCompleta({ status, executionStatus, statusDetail }: PItem, c: PCon
  * aparece na lista, não soma, e volta ao normal se o banco o devolver (o status vem do banco a cada sincronização).
  * Candidato a substituto: chegou nesta sincronização ou depois da última vez que o antigo veio (se a limpeza ficou parada,
  * ver listaCompleta), e o Paulo ainda não editou.
- * A oficial de um antecipado (ou que o Paulo disse não ser a dele) também procura substituto: o par e o "não é esta" não podem se perder.
+ * A oficial de um antecipado (ou que o Paulo disse não ser a dele) também procura substituto, para o par e o "não é esta" não se perderem, mas só
+ * a recriada com certeza (`recriadas`): a compra parecida pode ser outra, de outro antecipado, e a soma dobraria.
  * Na parcela, valor e dia da compra bastam: ao confirmar, o banco pode mudar a data e a descrição juntas.
  * ponytail: substituto = mesma parcela e 2 de 3 entre valor, data e descrição; usar o providerId se isso errar com dados reais.
  */
@@ -210,7 +211,7 @@ function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos:
   const sumidos = db.prepare(
     `SELECT id, data, descricao, descricao_original, valor_centavos, parcela, total_parcelas, ${DIA_DA_COMPRA} AS compra, categoria_id, categoria_manual, paga_conta_id, notas, tags, ignorado, atualizado_em,
        COALESCE(descricao,'') NOT IN (COALESCE(descricao_original,''), COALESCE(json_extract(bruto,'$.description'),'')) AS descricao_editada,
-       EXISTS (SELECT 1 FROM antecipados WHERE oficial_id = lancamentos.id AND conferir <> 1) AS tem_antecipado,
+       EXISTS (SELECT 1 FROM antecipados WHERE oficial_id = lancamentos.id) AS tem_antecipado,
        EXISTS (SELECT 1 FROM antecipados_separados WHERE oficial_id = lancamentos.id) AS separado
      FROM lancamentos
      WHERE conta_id = ? AND data > ? AND bruto IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?))`,
@@ -231,7 +232,7 @@ function removerSumidos(contaId: string, de: string, lista: PTransacao[], novos:
   );
   for (const s of sumidos) {
     if (s.categoria_manual || s.ignorado || s.notas || s.tags !== "[]" || s.descricao_editada || s.tem_antecipado || s.separado) {
-      const par = buscar.get(JSON.stringify([...livres]), JSON.stringify(novos), s.atualizado_em, s.parcela, s.valor_centavos, s.data,
+      const par = buscar.get(JSON.stringify(s.tem_antecipado || s.separado ? recriadas(s.id, [...livres]) : [...livres]), JSON.stringify(novos), s.atualizado_em, s.parcela, s.valor_centavos, s.data,
         s.descricao_original, s.valor_centavos, s.total_parcelas, s.compra, s.compra, s.valor_centavos, s.descricao_original, s.data) as { id: string } | undefined;
       if (!par) {
         db.prepare("UPDATE lancamentos SET status = 'REMOVIDO' WHERE id = ?").run(s.id);

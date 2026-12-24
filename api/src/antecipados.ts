@@ -142,8 +142,29 @@ export const LIVRE = `l.valor_centavos < 0 AND COALESCE(l.parcela, 1) <= 1 AND l
   AND NOT EXISTS (SELECT 1 FROM antecipados WHERE id = l.id OR (oficial_id = l.id AND conferir = 0))`;
 
 /**
- * Refaz os pares da conta: desfaz todo palpite e casa de novo. O firme cuja oficial sumiu do banco (compra cancelada?) fica em dúvida, sem
- * somar (`conferir` = 2), até ela voltar, vir outra igual ou o Paulo decidir. Chamado na transação da sincronização e em toda gravação de
+ * Das compras do banco `ids`, as que são `antiga` recriada com outro id: o mesmo instante, até os segundos. Compra igual na mesma loja a qualquer
+ * outra hora pode ser nova (cancelou e comprou de novo). Sem a hora, ou se outro antecipado do mesmo minuto também a espera, não dá para saber: nenhuma.
+ */
+export function recriadas(antiga: string, ids: string[]): string[] {
+  const { utc, banco } = db.prepare(
+    "SELECT json_extract(l.bruto, '$.creditCardMetadata.transactionDateTime') AS utc, cx.banco FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id JOIN conexoes cx ON cx.item_id = ct.item_id WHERE l.id = ?",
+  ).get(antiga) as { utc: string | null; banco: string | null };
+  const quando = compraEm(utc, banco);
+  if (!quando || quando.length === 10) return [];
+  const novas = db.prepare(
+    `SELECT l.id, (SELECT COUNT(*) FROM antecipados an JOIN lancamentos a ON a.id = an.id
+         WHERE a.conta_id = l.conta_id AND (an.oficial_id IS NULL OR an.conferir = 1) AND abs(a.valor_centavos - l.valor_centavos) <= COALESCE(l.total_parcelas, 0)
+           AND abs(julianday(a.data || ' ' || an.hora) - julianday(?)) * 1440 < 1.5
+           AND an.id NOT IN (SELECT antecipado_id FROM antecipados_separados WHERE oficial_id = ?)) AS esperam
+     FROM lancamentos l WHERE l.id IN (SELECT value FROM json_each(?)) AND ${LIVRE}
+       AND substr(json_extract(l.bruto, '$.creditCardMetadata.transactionDateTime'), 1, 19) = substr(?, 1, 19)`,
+  ).all(quando, antiga, JSON.stringify(ids), utc) as { id: string; esperam: number }[];
+  return novas.filter((n) => n.esperam < novas.length).map((n) => n.id);
+}
+
+/**
+ * Refaz os pares da conta: desfaz todo palpite e casa de novo. O par, firme ou não, cuja oficial sumiu do banco (compra cancelada?) fica em dúvida, sem
+ * somar (`conferir` = 2), até ela voltar, ser recriada (`recriadas`) ou o Paulo decidir. Chamado na transação da sincronização e em toda gravação de
  * antecipado; repetir não muda nada.
  */
 export function conciliar(contaId: string) {
@@ -156,11 +177,12 @@ export function conciliar(contaId: string) {
   for (const a of meus(2)) if (!a.removida) juntar(a.id, a.oficial_id); // voltou
   // sem devolver o que ela herdou, a que vier no lugar o traria como se fosse edição própria
   for (const a of meus(0)) if (a.removida) (devolver(a.id), db.prepare("UPDATE antecipados SET conferir = 2, herdou = '[]' WHERE id = ?").run(a.id));
-  for (const a of meus(1)) db.prepare("UPDATE antecipados SET oficial_id = NULL, conferir = 0 WHERE id = ?").run(a.id);
+  // o palpite se refaz; mas se a compra dele saiu do banco, pode ter sido a dele cancelada: também não volta a somar calado
+  for (const a of meus(1)) db.prepare(`UPDATE antecipados SET ${a.removida ? "conferir = 2" : "oficial_id = NULL, conferir = 0"} WHERE id = ?`).run(a.id);
   const esperando = (db.prepare(
     `SELECT l.id, l.data, an.hora, -l.valor_centavos AS valor, COALESCE(l.total_parcelas, 1) AS parcelas, an.cartao_final AS final, l.descricao_original AS nome,
        json_array(l.descricao, l.categoria_id, l.categoria_manual, l.notas, l.tags, l.ignorado) AS classe
-     FROM antecipados an JOIN lancamentos l ON l.id = an.id WHERE l.conta_id = ? AND (an.oficial_id IS NULL OR an.conferir = 2) ORDER BY l.data`,
+     FROM antecipados an JOIN lancamentos l ON l.id = an.id WHERE l.conta_id = ? AND an.oficial_id IS NULL ORDER BY l.data`,
   ).all(contaId) as unknown as Compra[]);
   if (esperando.length && aceitaAntecipado(banco)) {
     const oficiais = (db.prepare(
@@ -175,11 +197,10 @@ export function conciliar(contaId: string) {
         return { ...o, final: /^\d{4}$/.test(o.final ?? "") ? o.final : null, data: hora ? data : o.data, hora: hora ?? null };
       });
     const separados = new Set((db.prepare("SELECT antecipado_id || '|' || oficial_id AS par FROM antecipados_separados").all() as { par: string }[]).map((s) => s.par));
-    // a que sumiu só troca de par com certeza: um palpite não a tira da dúvida, nem ocupa a oficial de outro
-    const sumidas = new Set(meus(2).map((a) => a.id)), palpites = new Set(casarAntecipados(esperando, oficiais, separados).filter((p) => p.duvida && sumidas.has(p.antecipado)).map((p) => p.antecipado));
-    for (const p of casarAntecipados(esperando.filter((a) => !palpites.has(a.id)), oficiais, separados)) {
-      if (p.duvida && sumidas.has(p.antecipado)) continue;
-      if (p.duvida) db.prepare("UPDATE antecipados SET oficial_id = ?, conferir = 1 WHERE id = ?").run(p.oficial, p.antecipado);
+    // "não é esta" cuja compra sumiu do banco: a que casa agora pode ser ela de volta, e só o Paulo sabe
+    const separadaSumiu = db.prepare("SELECT 1 FROM antecipados_separados s JOIN lancamentos o ON o.id = s.oficial_id WHERE s.antecipado_id = ? AND o.status = 'REMOVIDO'");
+    for (const p of casarAntecipados(esperando, oficiais, separados)) {
+      if (p.duvida || separadaSumiu.get(p.antecipado)) db.prepare("UPDATE antecipados SET oficial_id = ?, conferir = 1 WHERE id = ?").run(p.oficial, p.antecipado);
       else juntar(p.antecipado, p.oficial);
     }
   }
@@ -194,21 +215,29 @@ export function conciliar(contaId: string) {
  * Compara o print com o que já está lançado. `existentes` traz cada antecipado como veio do print e, depois, como está hoje (o mesmo id): a edição
  * não pode fazer o print parecer novo.
  * `iguais` = mesmo dia, valor e parcelas, e a mesma hora ou, sem ela num dos lados, o mesmo nome. Um para um: a segunda compra igual é outra
- * compra. `parecidas` = das que sobraram, a que pode ser uma leitura diferente da mesma (não se grava sem confirmar). Por posição, o id ou nulo.
+ * compra. `parecidas` = das que sobraram, a que pode ser uma leitura diferente da mesma. Nem uma nem outra se grava, a não ser que `outra` traga
+ * justamente o id dela: o Paulo viu as duas e disse que é outra compra (`confirmadas`). A gravada guarda esse `outra`, e é por ele que a chamada
+ * confirmada, se repetida, se reconhece. Por posição, o id ou nulo.
  */
-export function jaLancadas(novas: Lida[], existentes: (Lida & { id: string })[]) {
+export function jaLancadas(novas: (Lida & { outra?: string })[], existentes: (Lida & { id: string; outra?: string })[]) {
   let livres = existentes;
+  type Nova = (typeof novas)[number]; type Existente = (typeof existentes)[number];
   const iguais: (string | null)[] = novas.map(() => null), mesmoNome = (n: Lida, e: Lida) => chaveDe(n.nome) === chaveDe(e.nome);
   const mesma = (n: Lida, e: Lida, porHora: boolean) =>
     n.data === e.data && n.valor === e.valor && n.parcelas === e.parcelas && (!n.final || !e.final || n.final === e.final) &&
     (porHora ? n.hora !== null && n.hora === e.hora : (n.hora === null || e.hora === null) && mesmoNome(n, e));
-  // primeiro mesma hora e mesmo nome, para duas no mesmo minuto não trocarem de lugar
-  for (const serve of [(n: Lida, e: Lida) => mesma(n, e, true) && mesmoNome(n, e), (n: Lida, e: Lida) => mesma(n, e, true), (n: Lida, e: Lida) => mesma(n, e, false)])
+  const repetida = (n: Lida, e: Lida) => mesma(n, e, true) || mesma(n, e, false);
+  // primeiro a já confirmada e a que ele viu; depois mesma hora e mesmo nome, para duas no mesmo minuto não trocarem de lugar
+  for (const serve of [(n: Nova, e: Existente) => !!n.outra && e.outra === n.outra && repetida(n, e), (n: Nova, e: Existente) => e.id === n.outra && repetida(n, e),
+    (n: Nova, e: Existente) => mesma(n, e, true) && mesmoNome(n, e), (n: Nova, e: Existente) => mesma(n, e, true), (n: Nova, e: Existente) => mesma(n, e, false)])
     novas.forEach((n, i) => {
       const e = iguais[i] ? undefined : livres.find((x) => serve(n, x));
       if (e) (iguais[i] = e.id, livres = livres.filter((x) => x.id !== e.id));
     });
   // o print do mesmo app repete a hora: com as duas horas, só a poucos minutos é releitura (a mesma loja todo dia não é)
   const releitura = (n: Lida, e: Lida) => relacao(n, e) !== null && !(n.hora && e.hora && minutosEntre(n, e) > MINUTOS_CERTOS);
-  return { iguais, parecidas: novas.map((n, i) => (iguais[i] ? null : livres.find((e) => releitura(n, e))?.id ?? null)) };
+  const parecidas = novas.map((n, i) => (iguais[i] ? null : livres.find((e) => releitura(n, e))?.id ?? null));
+  const confirmadas = novas.map((n, i) => (n.outra && (iguais[i] ?? parecidas[i]) === n.outra ? n.outra : null));
+  const semConfirmar = (ids: (string | null)[]) => ids.map((id, i) => (confirmadas[i] ? null : id));
+  return { iguais: semConfirmar(iguais), parecidas: semConfirmar(parecidas), confirmadas };
 }

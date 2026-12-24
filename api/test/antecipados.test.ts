@@ -341,7 +341,7 @@ test("final do banco que não é um número (carteira digital) não impede de ju
   assert.deepEqual([(await um("o1")).juntou?.id, (await total()).soma], [a.id, 30]);
 });
 
-test("T3: print relido um pouco diferente não grava calado: diz com qual parece, e só grava com outra_compra", async () => {
+test("T3: print relido um pouco diferente não grava calado: diz com qual parece, e só grava com o id dela", async () => {
   await lancar(compra(-1, "10:00", 15, "Cantina Sol"), compra(-1, null, 22, "Mercadinho da Vila"), compra(-1, "12:00", 33.34, "Loja", { parcelas: 3 }));
   const relidas = [compra(-1, "10:01", 15, "Cantina Sol"), compra(-1, null, 22, "Mercadinho"), compra(-1, "12:00", 33.33, "Loja", { parcelas: 3 })];
   const antes = await total();
@@ -353,7 +353,7 @@ test("T3: print relido um pouco diferente não grava calado: diz com qual parece
   const pedido = { conta_id: CARTAO, compras: [{ data: dia(-1), hora: "10:01", descricao: "Cantina Sol", valor_da_parcela: 15 }] };
   const sem = await usar("lancar_antecipados", pedido);
   assert.deepEqual([sem.gravados.length, sem.parecidas[0].com.descricao, /outra_compra/.test(sem.falta)], [0, "Cantina Sol", true]);
-  const confirmada = { ...pedido, compras: [{ ...pedido.compras[0], outra_compra: true }] };
+  const confirmada = { ...pedido, compras: [{ ...pedido.compras[0], outra_compra: sem.parecidas[0].com.id }] };
   assert.equal((await usar("lancar_antecipados", confirmada)).gravados.length, 1);
   assert.deepEqual([(await usar("lancar_antecipados", confirmada)).ja_existiam.length, (await total()).soma], [1, antes.soma + 24]);
   // iguais de verdade: as duas no mesmo print, ou uma a mais num print que mostra as duas
@@ -542,6 +542,169 @@ test("a regra pega o antecipado que espera, mas não o que já juntou; mesclar c
   await sync();
   assert.deepEqual([(await previa()).total, (await previa()).parecidos], [0, 0]);
   assert.equal((await um("o1")).juntou.id, a.id);
+});
+
+/** Cancelar e recomprar igual: a compra nova é do antecipado novo, e o da cancelada fica em dúvida. `antiga` deixa a limpeza alcançar os dias. */
+const ANTIGA = oficial("antiga", -40, "10:00", 1), LOJA = "PAG*LOJA AZUL";
+const situacao = async (id: string) => { const l = await um(id); return !l ? "juntado" : l.antecipado.sumiu ? "sumiu" : l.antecipado.situacao; };
+
+test("cancelada e recomprada igual: a nova junta com o antecipado novo e a cancelada fica em dúvida, sem somar em dobro", async () => {
+  type Caso = { a1?: string | null; o1?: string | null; dia2: number; a2: string | null; o2: string | null; juntas?: boolean; depois?: boolean };
+  const casos: [string, Caso][] = [
+    ["dias depois", { dia2: -1, a2: "15:00", o2: "15:00" }],
+    ["no mesmo dia, outra hora", { dia2: -4, a2: "15:00", o2: "15:00" }],
+    ["3 minutos depois", { dia2: -4, a2: "10:03", o2: "10:03" }],
+    ["some e chega na mesma sincronização", { dia2: -1, a2: "15:00", o2: "15:00", juntas: true }],
+    ["mesmo dia, na mesma sincronização", { dia2: -4, a2: "15:00", o2: "15:00", juntas: true }],
+    ["3 minutos depois, na mesma sincronização", { dia2: -4, a2: "10:03", o2: "10:03", juntas: true }],
+    ["sem hora em nada, outro dia", { a1: null, o1: null, dia2: -1, a2: null, o2: null }],
+    ["banco sem hora, mesmo dia", { o1: null, dia2: -4, a2: "15:00", o2: null }],
+    ["banco sem hora, mesmo dia e sincronização", { o1: null, dia2: -4, a2: "15:00", o2: null, juntas: true }],
+    ["lançada só depois de o banco mandar, outro dia", { dia2: -1, a2: "15:00", o2: "15:00", depois: true }],
+    ["lançada só depois, mesmo dia", { dia2: -4, a2: "15:00", o2: "15:00", depois: true, juntas: true }],
+    ["lançada só depois, banco sem hora", { o1: null, dia2: -4, a2: "15:00", o2: null, depois: true, juntas: true }],
+  ];
+  for (const [onde, { a1 = "10:00", o1 = "10:00", dia2, a2, o2, juntas, depois }] of casos) {
+    db.exec("DELETE FROM lancamentos");
+    lista = [ANTIGA];
+    const { gravados: [a] } = await lancar(compra(-4, a1, 80, "Loja Azul"));
+    lista = [ANTIGA, oficial("o1", -4, o1, 80, { nome: LOJA })];
+    await sync();
+    assert.equal(await situacao(a.id), "juntado", onde);
+    lista = [ANTIGA];
+    if (!juntas) {
+      await sync();
+      assert.deepEqual([await situacao(a.id), (await total()).soma], ["sumiu", 0], onde);
+    }
+    let b: any;
+    const nova = async () => { [b] = (await lancar(compra(dia2, a2, 80, "Loja Azul", a1 === "10:00" && a2 === "10:03" ? { outra_compra: a.id } : {}))).gravados; assert.ok(b, onde); };
+    if (!depois) await nova();
+    lista = [ANTIGA, oficial("o2", dia2, o2, 80, { nome: LOJA })];
+    for (let i = 0; i < 2; i++) (await sync(), assert.deepEqual([await situacao(a.id), (await total()).soma], ["sumiu", 80], onde));
+    if (depois) await nova();
+    await sync();
+    assert.deepEqual([(await um("o2")).juntou?.id, await situacao(a.id), (await total()).soma], [b.id, "sumiu", 80], onde);
+  }
+});
+
+test("recriada com outro id continua reconhecida: outro nome, com outra compra igual chegando junto, ou ao lado de uma idêntica que espera", async () => {
+  const { gravados: [a, b] } = await lancar(compra(-4, "10:00", 80, "Loja Azul", { categoria_id: 3 }), compra(-1, "15:00", 80, "Loja Azul"));
+  lista = [ANTIGA, oficial("o1", -4, "10:00", 80, { nome: LOJA })];
+  await sync();
+  await chamar("PATCH", "/api/lancamentos/o1", { notas: "minha nota" });
+  lista = [ANTIGA, oficial("n1", -4, "10:00", 80, { nome: "OUTRO NOME" }), oficial("o2", -1, "15:00", 80, { nome: LOJA })];
+  await sync();
+  const n1 = await um("n1");
+  assert.deepEqual([n1.juntou?.id, n1.categoria_id, n1.notas, (await um("o2")).juntou?.id, await um("o1"), (await total()).soma], [a.id, 3, "minha nota", b.id, undefined, 160]);
+  // a mesma hora com outro antecipado idêntico esperando: não dá para saber se é a recriada ou a compra dele; nada dobra, e pergunta
+  const { gravados: [c] } = await lancar(compra(-4, "10:00", 80, "Loja Azul", { outra_compra: a.id }));
+  lista = [ANTIGA, oficial("n2", -4, "10:00", 80, { nome: "OUTRO NOME" }), lista[2]];
+  await sync();
+  assert.deepEqual([(await um("n2")).juntou?.id, await situacao(a.id), (await total()).soma], [c.id, "sumiu", 160]);
+});
+
+test("a compra do banco que estava em dúvida some, e vem outra: o antecipado não volta a somar calado", async () => {
+  const { gravados: [a] } = await lancar(compra(-4, "10:00", 80, "Loja Azul"));
+  lista = [ANTIGA, oficial("o1", -4, "10:01", 88, { nome: LOJA })];
+  await sync();
+  assert.equal(await situacao(a.id), "conferir");
+  const { gravados: [b] } = await lancar(compra(-1, "15:00", 88, "Loja Azul"));
+  lista = [ANTIGA, oficial("o2", -1, "15:00", 88, { nome: LOJA })];
+  await sync();
+  assert.deepEqual([(await um("o2")).juntou?.id, await situacao(a.id), (await total()).soma], [b.id, "sumiu", 88]);
+  await chamar("DELETE", `/api/lancamentos/antecipados/${a.id}/oficial`); // "continua valendo"
+  assert.deepEqual([await situacao(a.id), (await total()).soma], ["esperando", 168]);
+});
+
+test("\"não é esta\" e a compra do banco some: a que vem depois não junta calada nem soma em dobro", async () => {
+  const { gravados: [a] } = await lancar(compra(-4, null, 80, "Loja Azul"));
+  lista = [ANTIGA, oficial("o1", -4, null, 80, { nome: LOJA })];
+  await sync();
+  await chamar("DELETE", `/api/lancamentos/antecipados/${a.id}/oficial`);
+  assert.equal((await total()).soma, 160);
+  lista = [ANTIGA, oficial("o2", -4, null, 80, { nome: LOJA })];
+  await sync();
+  assert.deepEqual([await situacao(a.id), (await total()).soma], ["conferir", 80]);
+});
+
+test("parecida ou idêntica: só grava com o id da que a resposta mostrou; repetir a confirmada não grava outra", async () => {
+  const { gravados: [a, outra] } = await lancar(compra(-1, "10:00", 15, "Cantina Sol"), compra(-2, "18:00", 9, "Banca"));
+  const pedir = (hora: string | undefined, outra_compra?: unknown) => usar("lancar_antecipados", { conta_id: CARTAO, compras: [{ data: dia(-1), hora, descricao: "Cantina Sol", valor_da_parcela: 15, outra_compra }] });
+  assert.ok((await pedir("10:02", true)).erro); // a marca solta não vale mais
+  for (const errado of [undefined, outra.id, "antecipado-inventado"]) {
+    const r = await pedir("10:02", errado);
+    assert.deepEqual([r.gravados.length, r.parecidas[0].com.id, r.falta.includes("outra_compra")], [0, a.id, true], String(errado));
+  }
+  const r = await pedir("10:02", a.id), [b] = r.gravados;
+  assert.deepEqual([r.gravados.length, r.confirmadas.map((c: any) => [c.id, c.diferente_de.id, c.diferente_de.compra_em])], [1, [[b.id, a.id, `${dia(-1)} 10:00`]]]);
+  for (const marca of [a.id, undefined]) assert.deepEqual((await pedir("10:02", marca)).ja_existiam.map((l: any) => l.id), [b.id]);
+
+  // idêntica: mesma hora, ou sem hora e mesmo nome
+  for (const hora of ["10:00", undefined]) {
+    db.exec("DELETE FROM lancamentos");
+    const [c] = (await pedir(hora)).gravados;
+    const ja = await pedir(hora, "antecipado-inventado");
+    assert.deepEqual([ja.gravados.length, ja.ja_existiam[0].id, /outra_compra/.test(ja.se_for_outra)], [0, c.id, true]);
+    const [d] = (await pedir(hora, c.id)).gravados;
+    assert.ok(d, "a segunda idêntica entra");
+    for (let i = 0; i < 2; i++) assert.deepEqual((await pedir(hora, c.id)).ja_existiam.map((l: any) => l.id), [d.id]);
+    await chamar("PATCH", `/api/lancamentos/antecipados/${d.id}`, { descricao: "Nome Certo", valor: 1600 }); // nem depois de editar
+    assert.deepEqual((await pedir(hora, c.id)).ja_existiam.map((l: any) => l.id), [d.id]);
+    const [e] = (await pedir(hora, d.id)).gravados; // a terceira, a partir da segunda
+    assert.ok(e, "a terceira idêntica entra");
+    assert.deepEqual([(await pedir(hora, d.id)).ja_existiam[0].id, (await lancs()).length], [e.id, 3]);
+  }
+});
+
+test("editar duas vezes e repetir o print com o valor do meio não grava outra", async () => {
+  const print = compra(-1, "10:00", 15, "Banca");
+  const { gravados: [a] } = await lancar(print);
+  for (const valor of [4000, 9000]) await chamar("PATCH", `/api/lancamentos/antecipados/${a.id}`, { valor });
+  for (const valor of [1500, 4000, 9000]) assert.deepEqual((await lancar({ ...print, valor })).ja_existiam.map((l) => l.id), [a.id], String(valor));
+});
+
+test("sorteio: o banco cancela, recria e manda de novo; compra igual recomprada nunca soma em dobro, e o que falta somar está em dúvida", async () => {
+  let semente = Number(process.env.SEMENTE ?? 41);
+  const sorteio = (ate: number) => { semente = (semente * 1103515245 + 12345) % 2147483648; return Math.floor((semente / 2147483648) * ate); };
+  const conta = { passos: 0, canceladas: 0, recompradas: 0, recriadas: 0, duvidas: 0 };
+  const soma = () => (db.prepare("SELECT COALESCE(SUM(-valor_centavos), 0) / 100 AS s FROM lancamentos WHERE status IS NOT 'REMOVIDO' AND id <> 'antiga'").get() as { s: number }).s;
+  const duvidas = () => (db.prepare("SELECT COUNT(*) AS n FROM antecipados WHERE conferir > 0").get() as { n: number }).n;
+  for (let n = 0; n < Number(process.env.SORTEIO ?? 1500) / 50; n++) {
+    db.exec("DELETE FROM lancamentos");
+    type C = { d: number; hora: string | null; lancada: boolean; chegou: boolean; viva: boolean; o: ReturnType<typeof oficial> };
+    const compras: C[] = [];
+    let ids = 0;
+    for (let d = -9; d <= -1; d++) {
+      // até duas compras novas por dia, todas da mesma loja e valor; com hora, a horas diferentes. A que o banco manda sem hora foi lançada:
+      // sem hora, a não lançada junta com a lançada do mesmo dia, e falta uma até a outra chegar (regra de antes, ver a spec)
+      for (let i = sorteio(3); i > 0; i--) {
+        const semHora = sorteio(6) === 0, hora = `${10 + i * 3}:${10 + sorteio(40)}`, id = `s${++ids}`;
+        const c: C = { d, hora, lancada: semHora || sorteio(3) > 0, chegou: false, viva: true, o: oficial(id, d, semHora ? null : hora, 80, { nome: LOJA }) };
+        if (compras.some((x) => !x.viva)) conta.recompradas++;
+        compras.push(c);
+        if (c.lancada) {
+          const pedido = compra(d, hora, 80, "Loja Azul"), r = await lancar(pedido);
+          assert.equal(r.gravados.length, 1);
+        }
+      }
+      for (const c of compras) {
+        if (!c.viva) continue;
+        if (!c.chegou) c.chegou = sorteio(2) === 0;
+        else if (sorteio(5) === 0) (c.viva = false, conta.canceladas++);
+        else if (sorteio(5) === 0) (c.o = { ...c.o, id: `s${++ids}`, description: sorteio(2) ? LOJA : "OUTRO NOME" }, conta.recriadas++);
+      }
+      lista = [ANTIGA, ...compras.filter((c) => c.viva && c.chegou).map((c) => c.o)];
+      await sync();
+      // o certo: o que o banco mostra hoje, mais o lançado que ele ainda não mandou
+      const certo = 80 * compras.filter((c) => c.viva && (c.chegou || c.lancada)).length, onde = `sequência ${n}, dia ${d}`;
+      assert.ok(soma() <= certo, `${onde}: somou ${soma()}, certo ${certo}`);
+      if (soma() < certo) assert.ok(duvidas() > 0, `${onde}: faltou somar sem avisar`);
+      conta.passos++;
+      conta.duvidas += duvidas();
+    }
+  }
+  if (process.env.SORTEIO) console.log(conta);
+  assert.ok(conta.canceladas && conta.recompradas && conta.recriadas && conta.duvidas);
 });
 
 test("migração 20: só acrescenta; as tabelas e linhas de antes ficam iguais", () => {

@@ -67,13 +67,14 @@ export interface Lancamento {
 /** conferir = parece ser a `oficial`, mas não dá para ter certeza: não soma até a resposta (a oficial já soma). juntado = a oficial tomou o lugar. */
 export interface Antecipado {
   situacao: "esperando" | "conferir" | "juntado";
-  sumiu: boolean; // em dúvida porque a oficial, já juntada, saiu do banco (cancelada?)
+  sumiu: boolean; // em dúvida porque a oficial (juntada, ou que parecia ser a dele) saiu do banco (cancelada?)
   atrasado: boolean; // esperando há mais de 15 dias: a soma continua até o Paulo decidir
   oficial: { id: string; data: string; descricao: string; valor_centavos: number } | null;
 }
-/** O que lançar vários devolve: os que já existiam não se gravam de novo, e os parecidos com um já lançado só com `outra_compra`. */
+/** O que lançar vários devolve: os que já existiam não se gravam de novo, nem os parecidos com um já lançado, a não ser com o id dele em `outra_compra`. */
 export interface AntecipadosLancados {
   gravados: Lancamento[];
+  confirmadas: { id: string; diferente_de: Lancamento }[]; // das gravadas, as que só entraram porque ele disse que não eram a já lançada
   ja_existiam: Lancamento[];
   parecidas: { compra: { data: string; hora: string | null; descricao: string; valor: number; parcelas: number; cartao_final: string | null; categoria_id: number | null }; com: Lancamento }[];
 }

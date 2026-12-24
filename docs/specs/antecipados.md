@@ -39,15 +39,20 @@ Roda em toda sincronização e em toda gravação de antecipado, sempre do zero 
    volta a somar.
 6. **Ao juntar**, a oficial herda categoria, descrição, notas, etiquetas e o "ignorar" editados à mão, menos o que já foi editado nela. O antecipado fica
    guardado, fora da soma e da lista, para poder separar. Separar devolve à oficial o que era dela e não junta mais aquele par.
-7. **A Pluggy apagou e recriou a oficial:** o par, a herança e o "não é esta" passam para a substituta.
-   **Sumiu sem substituta** (compra cancelada?): o antecipado não volta a somar sozinho. Fica em dúvida, com aviso, até o Paulo apagar ou dizer "Continua
-   valendo". Se a oficial voltar, ou vier outra que case com certeza, juntam de novo; um palpite não o tira da dúvida.
+7. **A Pluggy apagou e recriou a oficial:** o par, a herança e o "não é esta" passam para a substituta. Recriada = o mesmo instante, até os segundos, e o
+   mesmo valor ou nome (`recriadas`). Mesma loja e mesmo valor a outra hora pode ser compra nova: cancelou e comprou de novo.
+   **Sumiu sem substituta** (compra cancelada?), junta ou só em dúvida: o antecipado não volta a somar sozinho. Fica em dúvida, com aviso, até o Paulo
+   apagar ou dizer "Continua valendo", ou até ela voltar. Ele não disputa a compra nova: ela é do antecipado novo, ou soma sozinha.
+   **Não dá para distinguir** (o banco não mandou a hora, ou há outro antecipado do mesmo minuto esperando): dúvida também. Só a do banco soma; se era a mesma,
+   "Continua valendo" junta de novo. O "não é esta" cuja compra sumiu assim também só junta depois de conferir.
 8. **15 dias** da compra sem chegar: aviso. Continua somando até o Paulo decidir.
 9. Lançar o que já chegou junta na hora. Lançar de novo o que já foi lançado (mesmo dia, valor e parcelas, e a mesma hora ou, sem ela, o mesmo nome) não
-   grava e diz qual era; conta quantas há, então duas iguais no print são duas. Compara com o print original **e** com o que está hoje: editar loja, valor,
+   grava e diz qual era; conta quantas há, então duas iguais no print são duas. Compara com o print original, com cada versão que uma edição trocou **e** com o que está hoje: editar loja, valor,
    data ou hora não faz o print parecer novo, nem depois de juntar ou separar.
 10. **Parecida com uma já lançada** (1 minuto, nome cortado, centavos): não grava, e a resposta traz as duas. É a mesma faixa da dúvida, mas com as duas horas
-    só até 5 minutos. As outras da chamada são gravadas. Depois do ok do Paulo, a compra vai de novo com `outra_compra: true` (na tela, "É outra compra: lançar").
+    só até 5 minutos. As outras da chamada são gravadas. Depois do ok do Paulo, a compra vai de novo com o id da já lançada em `outra_compra` (na tela, "É outra compra: lançar").
+    Sem ele, ou com o de outra, recusa e mostra. A resposta diz de qual ela é diferente (`confirmadas`). A **segunda compra idêntica**, lançada sozinha, entra
+    pelo mesmo caminho, com o id da que veio em `ja_existiam`. O id fica guardado em `print`: repetir a chamada confirmada não grava outra.
 
 ## Compras a caminho
 
@@ -74,5 +79,6 @@ O antecipado que espera **não conta como compra que chegou** (não encerra dias
 
 - Duas compras de mesmo valor, no mesmo dia, sem hora e com nomes que não ajudam: pede para conferir.
 - Dado do print muito diferente do banco (outro dia com outra hora, valor bem maior com outro nome): não vira dúvida e as duas somam. O aviso de 15 dias pega.
+- Sem hora do banco, a compra não lançada junta com a lançada do mesmo dia e valor: falta uma na soma até a outra chegar.
 - Compra cancelada antes de chegar: soma até o Paulo apagar (aviso em 15 dias).
 - Compra lançada no dia, antes de o limite subir: até a leitura seguinte pode esconder outra compra do mesmo dia (a menos).
