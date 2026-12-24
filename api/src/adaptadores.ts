@@ -291,12 +291,13 @@ function categoriaDaPrimeira(linhas: Linha[], { categoriaDe, temRegra }: Context
 
 const DIAS_PARA_ADIAR = 31; // a compra ainda está na fatura aberta quando é adiada
 const DIAS_PARA_VOLTAR = 62; // a volta é da fatura seguinte
+const JUROS_DA_VOLTA = 1.1; // escolha, sem caso real: até quanto a mais um FIN de nome desconhecido ainda pode ser a volta
 
 /**
  * "Pula Compra" do PicPay: o crédito "CREDITO PULA COMPRA" tira a compra da fatura, e ela volta na seguinte como "FIN <começo do nome>", com o
  * mesmo valor, datada do dia do crédito, mas que só chega depois que essa fatura fecha. Um para um. Primeiro os pares completos; o crédito que
- * sobra fica à espera da volta, a não ser que já haja um FIN que pode ser a dela e não casou (outro valor, parcelado, fora do prazo ou de nome
- * que não é de nenhuma compra adiada): aí não há par, senão a compra e o FIN contariam os dois.
+ * sobra fica à espera da volta, a não ser que já haja um FIN que pode ser a dela e não casou: com o nome dela (outro valor, parcelado, fora do
+ * prazo) ou de nome que não é de nenhuma compra adiada, mas de total compatível. Aí não há par, senão a compra e o FIN contariam os dois.
  * ponytail: só a compra à vista; adiar uma parcela não tem caso.
  */
 function pulaCompra(movimentos: MovimentoDoCartao[]): CompraAdiada[] {
@@ -326,9 +327,13 @@ function pulaCompra(movimentos: MovimentoDoCartao[]): CompraAdiada[] {
   for (const { credito, candidatas } of creditos) {
     const livres = candidatas.filter((c) => !usados.has(c.id));
     if (usados.has(credito.id) || !livres.length) continue;
-    // o FIN com o nome de outra compra adiada é dela, e não atrapalha esta; o bem anterior à compra não é volta de nenhuma destas
-    const podeSerDela = (m: MovimentoDoCartao) => m.conta_id === credito.conta_id && dias(livres[0], m) >= -DIAS_PARA_ADIAR &&
-      (livres.some((c) => temONome(m, c)) || !creditos.some((o) => o.candidatas.some((c) => c.conta_id === m.conta_id && temONome(m, c))));
+    const podeSerDela = (m: MovimentoDoCartao) => {
+      if (m.conta_id !== credito.conta_id) return false;
+      if (livres.some((c) => temONome(m, c))) return dias(livres[0], m) >= -DIAS_PARA_ADIAR; // o bem anterior à compra não é volta dela
+      if (creditos.some((o) => o.candidatas.some((c) => c.conta_id === m.conta_id && temONome(m, c)))) return false; // é de outra compra adiada
+      const parcelas = Math.max(m.total_parcelas ?? 1, 1), total = -m.valor_centavos * parcelas; // a divisão perde até um centavo por parcela
+      return dias(livres[0], m) >= 0 && total >= credito.valor_centavos - parcelas && total <= credito.valor_centavos * JUROS_DA_VOLTA;
+    };
     if (!semPar.some(podeSerDela)) formar(livres.at(-1)!, credito);
   }
   return pares;

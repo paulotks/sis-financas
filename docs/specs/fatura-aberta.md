@@ -48,8 +48,10 @@ da fatura seguinte, vem **datada do dia do crédito** e só chega depois que ess
 
 - **Par** (peça `comprasAdiadas`, só naquele banco, nunca com o banco desconhecido): crédito com o texto dele + compra à vista do mesmo valor até 31 dias antes. A cobrança entra no par pelo mesmo valor
   e pelo nome. Um para um. Sem a compra não há par: fica tudo como estava.
-- **Cobrança que não casa** (outro valor, parcelada, fora do prazo ou com nome que não é de nenhuma compra adiada): também não há par, nem o crédito fica à espera. O crédito volta a abater
+- **Cobrança que não casa**, com o nome da compra (outro valor, parcelada ou fora do prazo): também não há par, nem o crédito fica à espera. O crédito volta a abater
   e a cobrança a somar, e o total conta a compra uma vez, no mês da cobrança. Com o nome de outra compra adiada, só essa outra fica sem par.
+- **Cobrança de nome desconhecido:** só impede o par se não for anterior à compra e se o total dela (parcela × parcelas) for igual ao da compra ou até 10% maior, com folga
+  de centavos para baixo. Os 10% são escolha, sem caso real. Fora disso não tem relação, e o par segue esperando.
 - **No gasto:** crédito e nova cobrança são movimento interno, acima das regras; a compra conta uma vez, no mês dela. O IOF segue gasto. Perna decidida à mão
   que ainda conta deixa a outra contando também: a soma fica certa.
 - **Na fatura:** a compra entra no ciclo seguinte ao do crédito até a cobrança chegar, e ela a substitui, mesmo sem a ligação com a fatura.

@@ -96,6 +96,12 @@ test("compra adiada: soma na fatura seguinte até a nova cobrança chegar, e ela
 /** A volta que não casa, para uma compra de 900,00 adiada com crédito em `credito`: [dia, valor, parcelas], a data em dias depois dele. */
 const NAO_CASAM: [string, number, number, number][] = [["1 centavo", 0, -90001, 1], ["juros", 0, -90300, 1], ["parcelada", 0, -30000, 3], ["antes da compra", -3, -90000, 1], ["fora do prazo", 76, -90000, 1]];
 
+/** FIN com nome que não é de nenhuma compra adiada: [caso, dias depois do crédito, valor, parcelas, desfaz o par]. A compra é de 5 dias antes. */
+const DESCONHECIDOS: [string, number, number, number, boolean][] = [
+  ["pequeno", 0, -5000, 1, false], ["maior", 0, -99001, 1, false], ["anterior à compra", -6, -90000, 1, false], ["parcelado e maior", 0, -90000, 3, false], ["2 centavos a menos", 0, -89998, 1, false],
+  ["igual", 0, -90000, 1, true], ["1 centavo a menos", 0, -89999, 1, true], ["com juros", 0, -90300, 1, true], ["10% a mais", 0, -99000, 1, true], ["em parcelas", 0, -30000, 3, true], ["em parcelas, com centavos", 0, -12857, 7, true],
+];
+
 test("compra adiada com volta que não casa: não soma ao lado dela, e a outra adiada continua", () => {
   const nova = { fatura_id: "k7" }, fs = [...faturas, { id: "k7", vencimento: "2031-07-12", fechamento: "2031-07-03", total: null as unknown as number }];
   const adiada = (nome: string, valor: number) => [lanc("2031-05-20", -valor, { fatura_id: "k6", descricao: `${nome}   .CIDADE  BRA` }), lanc("2031-05-22", valor, { fatura_id: "k6", descricao: "CREDITO PULA COMPRA" })];
@@ -107,6 +113,13 @@ test("compra adiada com volta que não casa: não soma ao lado dela, e a outra a
     const so = ver("2031-07", [...azul, ...fins], { fs }), duas = ver("2031-07", [...azul, ...verde, ...fins], { fs });
     assert.deepEqual([so.valor, so.adiadas.length], [-valor * vezes, 0], caso);
     assert.deepEqual([duas.valor, duas.adiadas], [-valor * vezes + 5000, [{ descricao: "Loja Verde   .CIDADE  BRA", valor: 5000 }]], caso);
+  }
+  for (const [caso, dias, valor, vezes, desfaz] of DESCONHECIDOS) {
+    const dia = new Date(Date.parse("2031-05-25") + dias * 86_400_000).toISOString().slice(0, 10);
+    const compra = [lanc("2031-05-20", -90000, { fatura_id: "k6", descricao: "Loja Azul" }), lanc("2031-05-25", 90000, { fatura_id: "k6", descricao: "CREDITO PULA COMPRA" })];
+    const fins = Array.from({ length: vezes }, (_, i) => lanc(dia, valor, { ...nova, descricao: "FIN Outra", ...(vezes > 1 && { parcela: i + 1, total_parcelas: vezes, compra: dia }) }));
+    const f = ver("2031-07", [...compra, ...fins], { fs });
+    assert.deepEqual([f.valor, f.adiadas.length], [-valor * vezes + (desfaz ? 0 : 90000), desfaz ? 0 : 1], caso);
   }
   // as duas voltaram, uma certa e outra não
   const certa = lanc("2031-05-22", -5000, { ...nova, descricao: "FIN Loja Verde" }), errada = lanc("2031-05-22", -90300, { ...nova, descricao: "FIN Loja Azul" });
@@ -229,6 +242,13 @@ test("Pula Compra: a compra é gasto uma vez, no mês dela; crédito e volta sae
     }
     reaplicarRegras();
     assert.deepEqual([await total(), nomes().credito, nomes().fin1, nomes().creditoB], [-valor * vezes + (outra === "nenhuma" ? 0 : 5000), "Compras", "Compras", outra === "nenhuma" ? undefined : "Transferência entre contas"], `${caso}, ${outra}`);
+  }
+  for (const [caso, dias, valor, vezes, desfaz] of DESCONHECIDOS) {
+    limpar(); par(a); // a compra é de 5 dias antes do crédito
+    const quando = new Date(Date.parse("2030-04-02") + dias * 86_400_000).toISOString().slice(0, 10);
+    for (let i = 1; i <= vezes; i++) grava(a, `fin${i}`, quando, valor, "FIN OUTRA", vezes > 1 ? { parcela: i, total_parcelas: vezes } : {});
+    reaplicarRegras();
+    assert.deepEqual([await total(), nomes().credito], [-valor * vezes + (desfaz ? 0 : 90000), desfaz ? "Compras" : "Transferência entre contas"], caso);
   }
   // duas compras iguais, um crédito: um par só
   limpar(); par(a); grava(a, "compra2", "2030-03-29", -90000, "LOJA AZUL               .CIDADE   BRA"); volta(a); reaplicarRegras();
