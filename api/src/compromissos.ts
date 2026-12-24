@@ -459,7 +459,7 @@ export function compromissosDoMes(mes: string, hoje: string, recorrentes = lista
   const linhas: Compromisso[] = [
     ...linhasDeManuais(cadastros, donos, marcas, mes, dadosAte),
     ...linhasDeRecorrentes(recorrentes, mes, hoje, dadosAte, pegos, todosManuais),
-    ...cartoes.flatMap((c) => faturasDoCartao(c, faturas.filter((f) => f.conta_id === c.id), 
+    ...cartoes.flatMap((c) => faturasDoCartao(c, faturas.filter((f) => f.conta_id === c.id),
       lancados.filter((l) => l.conta_id === c.id).map((l) => ({ ...l, feita_em: l.compra_antecipada ?? compraEm(l.compra_utc, c.banco) })),
       futuras.filter((p) => p.conta_id === c.id), recorrentes, mes, hoje, dadosAte,
       { aCaminho: aCaminho.find((k) => k.conta_id === c.id)?.aumentos ?? [], informadas: informadas.filter((x) => x.conta_id === c.id) })),
