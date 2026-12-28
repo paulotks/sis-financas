@@ -1071,8 +1071,10 @@ app.get("/api/analises", async (req): Promise<Analises> => {
   // As saídas de conta já vêm de Contas do mês, com a prioridade dos cadastros e das faturas.
   const recorrentes = lista.filter((r) => r.cartao && deveCobrar(r));
   const lancadas = db.prepare(`SELECT COALESCE(SUM(${GASTO}),0) AS valor ${BASE_RESUMO} AND l.total_parcelas > 1 AND l.fatura_mes IS NULL`);
+  let total_contas_proximo_mes = 0;
   const comprometido = Array.from({ length: MESES_A_FRENTE }, (_, i) => somarMes(mesAtual, i + 1)).map((m) => {
     const contas = compromissosDoMes(m, hoje, lista, historico);
+    if (m === somarMes(mesAtual, 1)) total_contas_proximo_mes = contas.total;
     const manuais = contas.linhas.flatMap((l) => l.tipo === "fatura" && l.manual ? l.parcelas : []);
     const fixas = contas.linhas.filter((l) => l.tipo === "manual" || l.tipo === "recorrente");
     const cobradas = recorrentes.flatMap((r) => r.cobrancas.filter((c) => c.data.startsWith(m)));
@@ -1093,7 +1095,7 @@ app.get("/api/analises", async (req): Promise<Analises> => {
       ja_lancado: totaisDoMes(mes, "PF").saidas, // com as parcelas de data futura: é o gasto do Resumo e do Orçamento
       orcado: regua.orcado || null, esperada: regua.esperada, metas: regua.metas,
     },
-    categorias, comprometido,
+    categorias, comprometido, total_contas_proximo_mes,
   };
 });
 

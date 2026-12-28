@@ -334,6 +334,7 @@ export interface Analises {
   meses: { mes: string; aberto: boolean; entradas: number; gasto: number; orcado: number | null; metas: number | null; sobra: number; acumulado: number | null }[];
   dia_a_dia: { dados_ate: string; dias: number[]; anterior: number[] | null; mes_anterior: string; ja_lancado: number; orcado: number | null; esperada: number | null; metas: number };
   categorias: { categoria_id: number; categoria: string; cor: string | null; grupo: Grupo; gasto: number; normal: number | null; mes_passado: number | null; orcado: number | null }[];
+  total_contas_proximo_mes: number;
   comprometido: { mes: string; parcelas: number; previstas: number; recorrentes: number; esperada: number | null }[];
 }
 

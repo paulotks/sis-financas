@@ -615,8 +615,9 @@ test("comprometido: parcelas manuais até a última, conta só na vigência e se
     novoLanc("lua", atual + "-12", -1200, MERCADO, { descricao: "Loja", parcela: 1, total_parcelas: 11, fatura_mes: mes(1) });
     novoLanc("lua", mes(1) + "-12", -800, MERCADO, { descricao: "Café", fatura_mes: mes(1) });
     db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,inicio,fim) VALUES ('Jardim',700,4,?,?)").run(mes(9), mes(10));
-    const { comprometido } = await ver();
-    assert.equal(await caixa(1), primeiro + 2000);
+    const { comprometido, total_contas_proximo_mes } = await ver();
+    assert.equal(total_contas_proximo_mes, (await chamar("GET", "/api/compromissos?mes=" + mes(1))).d.total);
+    assert.equal(total_contas_proximo_mes, primeiro + 2000);
     assert.equal(await caixa(10), distante + 1900);
     for (const [i, m] of comprometido.entries()) {
       assert.equal(m.parcelas - antes[i].parcelas, i === 0 ? 1200 : 0);
@@ -2907,8 +2908,8 @@ test("conta à mão na API e no MCP: só saída de conta PF acha o pagamento; ma
   const comCadastros = await fotos();
   for (const u of Object.keys(antes)) {
     if (u.startsWith("/api/analises")) {
-      const { comprometido, ...resto } = comCadastros[u] as Record<string, unknown>;
-      assert.deepEqual({ ...resto, comprometido: (antes[u] as any).comprometido }, antes[u]);
+      const { comprometido, total_contas_proximo_mes, ...resto } = comCadastros[u] as Record<string, unknown>;
+      assert.deepEqual({ ...resto, total_contas_proximo_mes: (antes[u] as any).total_contas_proximo_mes, comprometido: (antes[u] as any).comprometido }, antes[u]);
     } else assert.deepEqual(comCadastros[u], antes[u]);
   }
   // apagar leva as marcas
