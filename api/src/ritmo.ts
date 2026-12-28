@@ -70,7 +70,7 @@ export const DIA_SEPARAR = 10;
 type Parte = { gastoAteODia: number; depoisDoDia: number[]; jaLancado: number };
 
 /**
- * O mês = contas fixas (recorrentes, parcelas, resto da fatura manual: já lançadas + as que ainda vêm) + o dia a dia no ritmo. Projetar o mês
+ * O mês = contas fixas (recorrentes, contas à mão, parcelas, resto da fatura manual: já lançadas + as que ainda vêm) + o dia a dia no ritmo. Projetar o mês
  * inteiro multiplica as fixas já pagas como se fossem cair de novo (errou para mais até 20% no dia 15). Na primeira semana vale o mês
  * inteiro, com piso nas fixas.
  */

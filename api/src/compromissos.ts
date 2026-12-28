@@ -347,8 +347,9 @@ function previstasManuais(parcelada: LancadoNoManual[], mes: string) {
   });
 }
 
-/** A previsão independe do total informado da fatura, que só decide o caixa. */
-export function parcelasManuaisPF() {
+/** Nos meses futuros a previsão independe do total informado da fatura. */
+export function parcelasManuaisPF(mesAberto: string) {
+  const informadas = new Set(db.prepare("SELECT conta_id FROM faturas_manuais WHERE mes = ?").all(mesAberto).map((f) => f.conta_id));
   const compras = db.prepare(`SELECT l.conta_id, l.valor_centavos AS valor, l.fatura_mes, ct.comeca_em,
       COALESCE(l.descricao, l.descricao_original, '') AS descricao, l.parcela, l.total_parcelas, l.ignorado
     ${LANCAMENTOS} WHERE cat.grupo IS NOT 'transferencia'
@@ -365,6 +366,8 @@ export function parcelasManuaisPF() {
     for (const cartao of porCartao.values()) {
       if (cartao[0].comeca_em > mes) continue;
       lancadas -= somar(cartao.filter((l) => !l.ignorado && l.fatura_mes === mes).map((l) => l.valor));
+      // O resto da fatura já cobre as parcelas ainda sem detalhe no gasto do mês aberto.
+      if (mes === mesAberto && informadas.has(cartao[0].conta_id)) continue;
       previstas += somar(previstasManuais(cartao.filter((l) => l.parcela !== null && l.fatura_mes <= mes), mes).map((p) => p.valor));
     }
     return { lancadas, previstas };
