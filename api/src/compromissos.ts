@@ -34,7 +34,6 @@ export function linhasDeRecorrentes(
 ): CompromissoRecorrente[] {
   const mesAtual = hoje.slice(0, 7);
   // o pagamento de um cartão manual: do "começa em" em diante quem paga é a linha da fatura (item 87; a regra do pagamento vinculado)
-  const pagaCartao = (r: Recorrente) => cartoesManuais.some((k) => !!k.texto_pagamento && k.comeca_em <= mes && nomeDe(r.chave).includes(k.texto_pagamento));
   return rs.filter((r) => r.status !== "ignorada").flatMap((r): CompromissoRecorrente[] => {
     const linha = (dia: string, valor: number, pago: boolean, parada = false): CompromissoRecorrente => ({
       tipo: "recorrente", nome: r.descricao, conta: r.conta, categoria: r.categoria, cor: r.cor, chave: r.chave, valor_chave: r.valor_chave,
@@ -46,7 +45,7 @@ export function linhasDeRecorrentes(
     const pagas = doMes.filter((c) => c.data <= hoje); // em qualquer mês e qualquer status de hoje: a cancelada aparece onde cobrou
     if (pagas.length) return [linha(pagas.at(-1)!.data, somar(pagas.map((c) => c.valor)), true)];
     // mês que passou: só o que cobrou; a que hoje cobra no cartão vem na fatura; a do mês que a conta à mão pegou não se projeta
-    if (mes < mesAtual || r.cartao || doMes.length < todasDoMes.length || pagaCartao(r)) return [];
+    if (mes < mesAtual || r.cartao || doMes.length < todasDoMes.length || pagaCartao(r, mes, cartoesManuais)) return [];
     if (pegos.has(r.cobrancas.findLast((c) => c.data <= hoje)?.id ?? "")) return []; // a última é de uma conta à mão: o que vem é dela
     const agendada = doMes.find((c) => c.data > hoje); // já lançada com data futura: ainda não saiu
     if (agendada) return [linha(agendada.data, agendada.valor, false)];
@@ -301,6 +300,13 @@ export function faturasDoCartao(
 interface CartaoManual {
   id: string; nome: string; dia_vencimento: number; dia_fechamento: number | null; comeca_em: string; texto_pagamento: string | null;
 }
+export const lerCartoesManuais = () => db.prepare(
+    "SELECT id, dia_vencimento, dia_fechamento, comeca_em, texto_pagamento FROM contas WHERE item_id IS NULL AND tipo = 'CREDIT' AND comeca_em IS NOT NULL",
+  ).all() as unknown as CartaoManual[];
+
+export const pagaCartao = (r: Recorrente, mes: string, cartoes: Pick<CartaoManual, "comeca_em" | "texto_pagamento">[]) =>
+  !r.cartao && cartoes.some((k) => !!k.texto_pagamento && k.comeca_em <= mes && nomeDe(r.chave).includes(k.texto_pagamento));
+
 interface PagamentoManual { id: string; data: string; valor: number; nome: string; paga_conta_id: string | null; dono?: string | null }
 
 /**
@@ -453,9 +459,7 @@ export function compromissosDoMes(mes: string, hoje: string, recorrentes = lista
   ).all() as unknown as (Omit<PagamentoManual, "nome"> & { descricao_original: string | null })[])
     .map(({ descricao_original, ...p }) => ({ ...p, nome: normalizarTexto(descricao_original ?? "") })) : [];
   // a de todos os cartões manuais, oculto e PJ também: o pagamento de um deles não pode ir parar em outro
-  const todosManuais = db.prepare(
-    "SELECT id, dia_vencimento, dia_fechamento, comeca_em, texto_pagamento FROM contas WHERE item_id IS NULL AND tipo = 'CREDIT' AND comeca_em IS NOT NULL",
-  ).all() as unknown as CartaoManual[];
+  const todosManuais = lerCartoesManuais();
   for (const p of pagamentosManuais as PagamentoManual[]) p.dono = donoDoPagamento(p, todosManuais);
   const linhas: Compromisso[] = [
     ...linhasDeManuais(cadastros, donos, marcas, mes, dadosAte),

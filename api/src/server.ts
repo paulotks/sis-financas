@@ -4,7 +4,7 @@ import fastifyStatic from "@fastify/static";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { criarServidor } from "./mcp.js";
 import { z, ZodError } from "zod";
-import { candidatosPara, compromissosDoAno, compromissosDoMes, lerCadastros, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
+import { candidatosPara, compromissosDoAno, compromissosDoMes, lerCadastros, lerCartoesManuais, pagaCartao, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
 import { agora, copiaDoDia, db, migrar, simplificar, transacao } from "./db.js";
 import { env } from "./env.js";
 import { aceitaAntecipado, compraEm } from "./adaptadores.js";
@@ -964,7 +964,8 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
 
   const lista = situacao === "aberto" ? listarRecorrentes("PF", hoje) : [];
   // a atrasada do mês passado ainda vem: também desconta
-  const recorrentes = somar(semAsQueEstaoACaminho(lista.filter((r) => deveCobrar(r) && r.a_lancar.slice(0, 7) <= mes)).map((r) => r.valor));
+  const cartoes = lista.length ? lerCartoesManuais() : [];
+  const recorrentes = somar(semAsQueEstaoACaminho(lista.filter((r) => deveCobrar(r) && !pagaCartao(r, mes, cartoes) && r.a_lancar.slice(0, 7) <= mes)).map((r) => r.valor));
   // conta fixa = cobrança de recorrente (a ignorada não é), parcela ou o resto da fatura manual; o resto é o dia a dia
   const cobrancasFixas = new Set(lista.filter((r) => r.status !== "ignorada").flatMap((r) => r.cobrancas.map((c) => c.id)));
   const gastoEntre = (de: string, ate: string, fixa?: boolean) =>
@@ -1067,12 +1068,13 @@ app.get("/api/analises", async (req): Promise<Analises> => {
   // já comprometido: o que já está lançado nos próximos meses (parcelas), as parcelas que o banco não mandou e as recorrentes, se continuarem
   const naoMandadas = previstasPF(hoje);
   const lista = listarRecorrentes("PF", hoje);
-  const recorrentes = lista.filter(deveCobrar);
+  // As saídas de conta já vêm de Contas do mês, com a prioridade dos cadastros e das faturas.
+  const recorrentes = lista.filter((r) => r.cartao && deveCobrar(r));
   const lancadas = db.prepare(`SELECT COALESCE(SUM(${GASTO}),0) AS valor ${BASE_RESUMO} AND l.total_parcelas > 1 AND l.fatura_mes IS NULL`);
   const comprometido = Array.from({ length: MESES_A_FRENTE }, (_, i) => somarMes(mesAtual, i + 1)).map((m) => {
     const contas = compromissosDoMes(m, hoje, lista, historico);
     const manuais = contas.linhas.flatMap((l) => l.tipo === "fatura" && l.manual ? l.parcelas : []);
-    const fixas = contas.linhas.filter((l) => l.tipo === "manual");
+    const fixas = contas.linhas.filter((l) => l.tipo === "manual" || l.tipo === "recorrente");
     const cobradas = recorrentes.flatMap((r) => r.cobrancas.filter((c) => c.data.startsWith(m)));
     return {
       mes: m, parcelas: Math.max(0, (lancadas.get(...periodo(m, "PF")) as { valor: number }).valor + somar(manuais.filter((p) => !p.prevista).map((p) => p.valor))),

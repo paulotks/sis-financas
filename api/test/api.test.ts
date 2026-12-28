@@ -1970,6 +1970,18 @@ test("alarme e análises: mesma janela no acumulado, aviso do início que mudou,
   limpar();
   for (const id of [esporadica, reembolsada, comum]) assert.equal((await chamar("DELETE", `/api/categorias/${id}`)).status, 200);
 
+  // A cobrança em conta passa a ser representada pela fatura a partir do início do cartão.
+  db.exec("SAVEPOINT cartao");
+  try {
+    db.prepare("INSERT INTO contas (id,tipo,nome,dia_vencimento,comeca_em,texto_pagamento,pessoa) VALUES ('sol','CREDIT','Sol',14,?,'academia','PF')").run(m(2));
+    const depois = await ver();
+    assert.equal(depois.r.por_dia.recorrentes, base.r.por_dia.recorrentes);
+    assert.equal(depois.a.comprometido[0].recorrentes, base.a.comprometido[0].recorrentes);
+    assert.equal(depois.a.comprometido[1].recorrentes, base.a.comprometido[1].recorrentes - 5000);
+    db.prepare("UPDATE contas SET comeca_em = ? WHERE id = 'sol'").run(mes);
+    assert.equal((await ver()).r.por_dia.recorrentes, base.r.por_dia.recorrentes - 5000);
+  } finally { db.exec("ROLLBACK TO cartao; RELEASE cartao"); }
+
   // V11: a academia deste mês e a do próximo já lançadas: estão no gasto, não no que ainda vem
   for (const k of [0, 1]) novoLanc(conta, `${m(k)}-28`, -5000, MERCADO, { descricao_original: "Academia", descricao: "Academia" });
   const lancada = await ver(), total = (x: typeof base, i: number) => x.a.comprometido[i].parcelas + x.a.comprometido[i].recorrentes;
