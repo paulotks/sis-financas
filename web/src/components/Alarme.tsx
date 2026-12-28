@@ -98,9 +98,9 @@ function Manchete({ r }: { r: Ritmo }) {
       <small>No ritmo atual, o dia a dia de {nome} contra o que cabe</small>
       <strong className={cor(diferenca)}>{dinheiroCurto(diferenca)}</strong>
       <p className="mudo">
-        As contas fixas do mês (recorrentes e parcelas, já lançadas e as que ainda vêm) somam {dinheiroCurto(d.fixas)}.{" "}
+        As contas fixas do mês (recorrentes, contas à mão e parcelas de cartões manuais e conectados, já lançadas ou previstas) somam {dinheiroCurto(d.fixas)}.{" "}
         {d.cabe >= 0
-          ? <>Tirando as fixas de {limite} ({dinheiroCurto(r.teto)}), cabem <b>{dinheiroCurto(d.cabe)}</b> no dia a dia.</>
+          ? <>Com {limite} em {dinheiroCurto(r.teto)}, sobram <b>{dinheiroCurto(d.cabe)}</b> para o dia a dia.</>
           : <>Sozinhas, já são <b className="neg">{dinheiroCurto(-d.cabe)}</b> a mais que {limite} ({dinheiroCurto(r.teto)}).</>}{" "}
         O dia a dia já gastou {dinheiroCurto(d.gasto)} e deve fechar {faixa(d.projecao)}{ate(r)}.
       </p>
@@ -194,7 +194,7 @@ function PorDia({ r }: { r: Ritmo }) {
   if (!r.por_dia) return <><small>Renda esperada</small><strong>{dinheiro(r.renda.esperada)}</strong></>;
   const { valor, no_ritmo, livre, dias, recorrentes } = r.por_dia;
   const descontos = [
-    "as parcelas lançadas", ...(recorrentes > 0 ? [`${dinheiro(recorrentes)} de recorrentes que ainda vêm`] : []),
+    "as parcelas lançadas", ...(recorrentes > 0 ? [`${dinheiro(recorrentes)} de contas fixas que ainda vêm`] : []),
     ...(r.metas > 0 && r.renda.esperada !== null ? [`${dinheiro(r.metas)} das metas`] : []),
   ];
   const detalhe = `Já desconta ${new Intl.ListFormat("pt-BR").format(descontos)}.`;

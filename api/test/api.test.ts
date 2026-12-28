@@ -726,8 +726,51 @@ for (const inicio of ["2035-01", "2035-06"]) test(`comprometido: conta do dia 20
       const { mes_atual, comprometido } = (await chamar("GET", "/api/analises")).d;
       assert.equal(mes_atual, "2035-06");
       assert.equal(comprometido[0].recorrentes, 23000, hoje);
+      assert.equal((await chamar("GET", "/api/ritmo")).d.dia_a_dia.fixas, 23000, hoje);
     }
   } finally { db.exec("ROLLBACK TO vinculo; RELEASE vinculo"); }
+});
+
+for (const dia of ["01", "15", "31"]) test(`ritmo em ${dia}/01: da previsão ao pagamento e ao detalhe das parcelas`, async (t) => {
+  let hoje = "2034-12-31";
+  const preparar = db.prepare.bind(db);
+  t.mock.method(db, "prepare", (sql: string) => preparar(sql.replace("date('now','localtime') AS hoje", `'${hoje}' AS hoje`)));
+  db.exec("SAVEPOINT ritmo");
+  try {
+    const banco = novaConta("BANK"), cartao = novaConta("CREDIT");
+    db.exec(`INSERT INTO contas (id,tipo,nome,dia_vencimento,comeca_em,pessoa) VALUES ('lua','CREDIT','Lua',12,'2034-12','PF');
+      INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio,fim) VALUES
+        ('Jardim',700,4,'jardim','2035-01','2035-01'), ('Antes',800,5,NULL,'2034-12','2034-12'), ('Depois',900,6,NULL,'2035-02',NULL);
+      INSERT INTO orcamentos (categoria_id,mes,valor_centavos) VALUES (18,'2035-01',31000)`);
+    const parcela = (mes: string, parcela: number) => {
+      novoLanc("lua", mes + "-01", -1200, MERCADO, { descricao: "Loja", parcela, total_parcelas: 3, fatura_mes: mes });
+      novoLanc(cartao, mes + "-01", -300, MERCADO, { parcela, total_parcelas: 3, bruto: JSON.stringify({ creditCardMetadata: { purchaseDate: "2034-12-01T12:00:00Z" } }) });
+    };
+    parcela("2034-12", 1);
+    const ler = async () => (await chamar("GET", "/api/ritmo?mes=2035-01")).d;
+    const futuro = await ler();
+    assert.equal(futuro.comprometido, 2200);
+    hoje = "2035-01-" + dia;
+    db.prepare("UPDATE conexoes SET atualizado_pluggy = ?").run(hoje + "T15:00:00Z");
+    const conferir = async (gasto: number, fixas = futuro.comprometido) => {
+      const r = await ler();
+      assert.deepEqual([r.gasto, r.dia_a_dia.gasto, r.dia_a_dia.fixas, r.dia_a_dia.cabe], [gasto, 0, fixas, 31000 - fixas]);
+      assert.equal(r.por_dia.valor, Math.trunc((31000 - fixas) / (32 - Number(dia))));
+      if (dia !== "01") assert.equal(r.projecao.media, fixas);
+    };
+    await conferir(0);
+    const { cliente, usar } = await ligarMcp();
+    try {
+      const r = await usar("ritmo_do_mes");
+      assert.deepEqual([r.dia_a_dia.contas_fixas_do_mes, r.pode_gastar_por_dia.livre_ate_o_fim], [22, 288]);
+    } finally { await cliente.close(); }
+    novoLanc(banco, hoje, -700, MERCADO, { descricao_original: "Jardim" });
+    await conferir(700);
+    parcela("2035-01", 2);
+    await conferir(2200);
+    db.prepare("UPDATE lancamentos SET valor_centavos = -850 WHERE conta_id = ?").run(banco);
+    await conferir(2350, 2350);
+  } finally { db.exec("ROLLBACK TO ritmo; RELEASE ritmo"); }
 });
 
 test("comprometido: cada conta substitui no máximo uma recorrente da mesma empresa", async () => {
@@ -2950,7 +2993,7 @@ test("conta à mão escolhe primeiro: a recorrente some do mês da cobrança peg
   assert.deepEqual([ver(clube)[2], ver(clube, new Set(["Clube|2031-03-20"]))[2]], [[["2031-04-20", "atrasada"]], []]);
 });
 
-test("conta à mão na API e no MCP: só saída de conta PF acha o pagamento; marca, parcelas, prioridade sobre a recorrente, e nenhum total muda", async () => {
+test("conta à mão na API e no MCP: só saída de conta PF acha o pagamento; marca, parcelas, prioridade sobre a recorrente, sem mudar o gasto", async () => {
   const banco = novaConta("BANK"), cartao = novaConta("CREDIT"), pj = novaConta("BANK", { pessoa: "PJ" }), oculta = novaConta("BANK", { oculta: 1 });
   const hoje = (db.prepare("SELECT date('now','localtime') AS h").get() as { h: string }).h, atual = hoje.slice(0, 7), P = somarMes(atual, -1);
   const agua = "Pagamento de conta Aguamar";
@@ -3044,6 +3087,11 @@ test("conta à mão na API e no MCP: só saída de conta PF acha o pagamento; ma
     if (u.startsWith("/api/analises")) {
       const { comprometido, total_contas_proximo_mes, ...resto } = comCadastros[u] as Record<string, unknown>;
       assert.deepEqual({ ...resto, total_contas_proximo_mes: (antes[u] as any).total_contas_proximo_mes, comprometido: (antes[u] as any).comprometido }, antes[u]);
+    } else if (u === "/api/ritmo?mes=" + atual) {
+      const r = comCadastros[u] as any, base = antes[u] as any;
+      // Água e curso ainda vêm. Luz já era recorrente e canto foi marcado como pago.
+      assert.equal(r.dia_a_dia.fixas - base.dia_a_dia.fixas, 6200 + 30000);
+      assert.deepEqual({ ...r, dia_a_dia: base.dia_a_dia, por_dia: base.por_dia, projecao: base.projecao, nivel: base.nivel }, base);
     } else if (u === "/api/ritmo?mes=" + somarMes(atual, 1)) {
       assert.deepEqual({ ...(comCadastros[u] as object), comprometido: (antes[u] as any).comprometido }, antes[u]);
     } else assert.deepEqual(comCadastros[u], antes[u]);

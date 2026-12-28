@@ -28,8 +28,9 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
   passou do orçado ou não sobra para as metas (falta_para_as_metas), e cabe na renda; vermelho = estoura a renda (mês aberto: pela projeção;
   mês fechado: gastou mais do que entrou). A projeção é estimativa,
   feita só com os dias que já têm dado do banco (dados_do_banco_ate): diga a faixa, não um número só. Ela soma as contas fixas pelo valor
-  conhecido (recorrentes, parcelas: dia_a_dia.contas_fixas_do_mes, já lançadas + as que ainda vêm) e põe no ritmo só o dia a dia (do dia 10 em
+  conhecido (recorrentes, contas à mão e parcelas de cartões manuais e conectados em dia_a_dia.contas_fixas_do_mes, já lançadas + as que ainda vêm) e põe no ritmo só o dia a dia (do dia 10 em
   diante; antes, o mês inteiro). O alarme é do dia a dia: dia_a_dia.cabe = teto − fixas; negativo = as fixas sozinhas já passam do teto. Mês com analisado = false tem renda incompleta: não conclua prejuízo dele.
+  recorrentes_previstas inclui todas as fixas que ainda vêm. O pagamento identificado de conta à mão entra nas fixas pelo valor pago.
   analise_desde_mudou_era = o mês inicial automático mudou na virada do mês, e o acumulado junto: avise, e ele fixa um mês se quiser.
   normal null numa categoria = não há o que chamar de normal (sem mês anterior, gasto esporádico ou reembolso): não diga que estourou.
 - Metas (só PF): teto = renda esperada − o que as metas pedem por mês; sem renda conhecida, o teto é o orçado e as metas não descontam. Tipos:
@@ -313,7 +314,7 @@ export function criarServidor(base: string) {
   servidor.registerTool(
     "ritmo_do_mes",
     {
-      description: "A renda aguenta o mês? (só PF) Renda esperada × orçado × gasto, projeção do fechamento, quanto ainda pode gastar por dia, acumulado dos últimos meses e as categorias acima do normal. Sem mes = mês atual.",
+      description: "A renda aguenta o mês? (só PF) Renda esperada × orçado × gasto, projeção do fechamento, quanto ainda pode gastar por dia depois das recorrentes, contas à mão e parcelas lançadas ou previstas, acumulado dos últimos meses e as categorias acima do normal. Sem mes = mês atual.",
       inputSchema: { mes: mes.optional() },
       annotations: LEITURA,
     },

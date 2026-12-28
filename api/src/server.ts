@@ -955,9 +955,9 @@ function semAsQueEstaoACaminho(lista: Recorrente[]) {
 }
 
 /** Mesma previsão no Resumo e em Análises. A fatura inteira só aparece no total de caixa. */
-function compromissosFuturos(hoje: string, lista = listarRecorrentes("PF", hoje)) {
+function preverCompromissos(hoje: string, lista = listarRecorrentes("PF", hoje)) {
   const cartoes = lerCartoesManuais(), cadastros = lerCadastros();
-  const manuais = parcelasManuaisPF(), naoMandadas = previstasPF(hoje);
+  const manuais = parcelasManuaisPF(), naoMandadas = previstasPF(hoje, hoje.slice(0, 7));
   const lancadas = db.prepare(`SELECT ${GASTO} AS valor ${BASE_RESUMO}
     AND l.fatura_mes IS NULL AND l.parcela IS NOT NULL AND l.total_parcelas > 1`);
   const ultimas = lista.filter((r) => !r.cartao && deveCobrar(r)).flatMap((r) => {
@@ -984,13 +984,29 @@ function compromissosFuturos(hoje: string, lista = listarRecorrentes("PF", hoje)
       if (pares[0] && pares[0].d <= k.valor * 0.25 && pares[0].d !== pares[1]?.d) usadas.add(pares[0].r);
     }
     const recorrentes = candidatas.filter((r) => !usadas.has(r));
+    const aVir = recorrentes.filter((r) => r.a_lancar.slice(0, 7) <= mes);
+    const manual = manuais(mes), previstas = (naoMandadas.get(mes) ?? 0) + manual.previstas;
+    if (mes === hoje.slice(0, 7)) {
+      // As já lançadas entram pelo gasto real. A marca sem lançamento só tira a conta da previsão.
+      const donos = donosDoMes(mes, hoje, cadastros);
+      const marcas = db.prepare("SELECT compromisso_id FROM compromissos_pagos WHERE mes = ?").all(mes);
+      const pendentes = fixas.filter((k) => {
+        if (marcas.some((m) => m.compromisso_id === k.id)) return false;
+        const pagamento = donos.get(k.id);
+        if (!pagamento) return true;
+        // Duas casas com a mesma empresa: a cobrança da outra casa não quita esta.
+        const cobrada = porLancamento.get(pagamento.id);
+        return cobrada && pagas.has(k.id) && cobrada !== pagas.get(k.id);
+      });
+      return { mes, parcelas: 0, previstas, recorrentes: somar([...pendentes, ...semAsQueEstaoACaminho(aVir)].map((r) => r.valor)),
+        pagamentos: [...donos.values()].map((c) => c.id) };
+    }
     const cobradas = recorrentes.flatMap((r) => r.cobrancas.filter((c) => c.data.startsWith(mes)));
     const doBanco = lancadas.all(...periodo(mes, "PF")) as { valor: number }[];
-    const manual = manuais(mes);
     return {
       mes, parcelas: Math.max(0, somar(doBanco.map((p) => p.valor)) + manual.lancadas),
-      previstas: (naoMandadas.get(mes) ?? 0) + manual.previstas,
-      recorrentes: somar([...fixas, ...cobradas, ...recorrentes.filter((r) => r.a_lancar.slice(0, 7) <= mes)].map((r) => r.valor)),
+      previstas,
+      recorrentes: somar([...fixas, ...cobradas, ...aVir].map((r) => r.valor)),
     };
   };
 }
@@ -1003,14 +1019,13 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const { totais, inicio, anteriores, cats, orcado, esperada, origem, metas, teto } = reguaDoMes(mes, mesAtual, historico);
   const { entradas, saidas, a_caminho } = totaisDoMes(mes, "PF");
   const analisado = inicio !== null && mes >= inicio;
-  const futuro = situacao === "futuro" ? compromissosFuturos(hoje)(mes) : null;
+  const futuro = situacao === "futuro" ? preverCompromissos(hoje)(mes) : null;
 
   const lista = situacao === "aberto" ? listarRecorrentes("PF", hoje) : [];
-  // a atrasada do mês passado ainda vem: também desconta
-  const cartoes = lista.length ? lerCartoesManuais() : [];
-  const recorrentes = somar(semAsQueEstaoACaminho(lista.filter((r) => deveCobrar(r) && !pagaCartaoNaProjecao(r, mes, cartoes) && r.a_lancar.slice(0, 7) <= mes)).map((r) => r.valor));
-  // conta fixa = cobrança de recorrente (a ignorada não é), parcela ou o resto da fatura manual; o resto é o dia a dia
+  const aberto = situacao === "aberto" ? preverCompromissos(hoje, lista)(mes) : null;
+  const aVir = aberto ? aberto.recorrentes + aberto.previstas : 0;
   const cobrancasFixas = new Set(lista.filter((r) => r.status !== "ignorada").flatMap((r) => r.cobrancas.map((c) => c.id)));
+  for (const id of aberto?.pagamentos ?? []) cobrancasFixas.add(id);
   const gastoEntre = (de: string, ate: string, fixa?: boolean) =>
     somar((db.prepare(`SELECT l.id, COALESCE(l.total_parcelas, 0) AS parcelas, ${GASTO} AS gasto ${BASE_RESUMO}`).all(de, ate, "PF") as { id: string; parcelas: number; gasto: number | null }[])
       .filter((l) => fixa === undefined || fixa === (cobrancasFixas.has(l.id) || l.parcelas > 1 || l.id.startsWith("resto-")))
@@ -1020,13 +1035,13 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
     gastoAteODia: gastoEntre(`${mes}-01`, dados_ate, fixa), jaLancado: gastoEntre(`${mes}-01`, fimDoMes(mes), fixa),
     depoisDoDia: anteriores.map((t) => gastoEntre(`${t.mes}-${String(dia + 1).padStart(2, "0")}`, fimDoMes(t.mes), fixa)),
   });
-  const fixas = situacao === "aberto" ? gastoEntre(`${mes}-01`, fimDoMes(mes), true) + recorrentes : 0;
+  const fixas = situacao === "aberto" ? gastoEntre(`${mes}-01`, fimDoMes(mes), true) + aVir : 0;
   const diaADia = situacao === "aberto" ? parte(false) : null;
   // a compra a caminho entra uma vez, depois da conta: não é ritmo que se repita
   const semACaminho = diaADia && projetarMes({ dia, diasNoMes, fixas, tudo: parte(), diaADia }), mais = a_caminho.total;
   const projecao = semACaminho && { min: semACaminho.min + mais, max: semACaminho.max + mais, media: semACaminho.media + mais };
   const dias = diasNoMes - Number(hoje.slice(8)) + 1; // contando hoje
-  const livre = (teto ?? 0) - saidas - recorrentes;
+  const livre = (teto ?? 0) - saidas - aVir;
 
   const noFim = fechadosAntes(totais, situacao === "fechado" ? somarMes(mes, 1) : mesAtual, MESES_ACUMULADO, inicio);
   const ganho = somar(noFim.map((t) => t.entradas)), gasto = somar(noFim.map((t) => t.gasto));
@@ -1059,7 +1074,7 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
       fixas, gasto: diaADia.jaLancado + mais, cabe: teto === null ? null : teto - fixas,
       projecao: projecao && { min: projecao.min - fixas, max: projecao.max - fixas, media: projecao.media - fixas },
     },
-    por_dia: situacao === "aberto" && teto !== null ? { valor: Math.trunc(livre / dias), no_ritmo: projecao && Math.round((projecao.media - saidas) / dias), livre, dias, recorrentes } : null,
+    por_dia: situacao === "aberto" && teto !== null ? { valor: Math.trunc(livre / dias), no_ritmo: projecao && Math.round((projecao.media - saidas) / dias), livre, dias, recorrentes: aVir } : null,
     acumulado: noFim.length ? { de: noFim[0].mes, ate: noFim.at(-1)!.mes, meses: noFim.length, entradas: ganho, gasto, sobra: ganho - gasto } : null,
     acima,
     canceladas_cobradas: lista.flatMap((r) => (r.cobrou_depois ? [{ descricao: r.descricao, ...r.cobrou_depois }] : [])),
@@ -1110,7 +1125,7 @@ app.get("/api/analises", async (req): Promise<Analises> => {
   })).filter((c) => c.gasto || c.normal || c.mes_passado || c.orcado);
 
   // já comprometido: o que já está lançado nos próximos meses (parcelas), as parcelas que o banco não mandou e as recorrentes, se continuarem
-  const lista = listarRecorrentes("PF", hoje), prever = compromissosFuturos(hoje, lista);
+  const lista = listarRecorrentes("PF", hoje), prever = preverCompromissos(hoje, lista);
   const total_contas_proximo_mes = compromissosDoMes(somarMes(mesAtual, 1), hoje, lista, historico).total;
   const comprometido = Array.from({ length: MESES_A_FRENTE }, (_, i) => {
     const m = somarMes(mesAtual, i + 1);

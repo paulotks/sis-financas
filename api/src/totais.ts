@@ -70,11 +70,11 @@ export function totaisDoMes(mes: string, pessoa: string) {
   return { ...tot, saidas: tot.saidas + a_caminho.total, pendentes: tot.pendentes ?? 0, a_caminho };
 }
 
-/** Parcelas que o banco ainda não mandou, das compras PF que contam no resumo, por mês. É estimativa: não entra em nenhum total. */
-export function previstasPF(hoje: string) {
+/** Parcelas que o banco ainda não mandou, das compras PF que contam no resumo, por mês. É estimativa: não entra no gasto realizado. */
+export function previstasPF(hoje: string, desde?: string) {
   const contam = new Set((db.prepare(`SELECT l.id ${BASE_RESUMO} AND l.total_parcelas > 1`).all("0000-01-01", hoje, "PF") as { id: string }[]).map((l) => l.id));
   const porMes = new Map<string, number>();
-  for (const p of previstas(hoje)) if (contam.has(p.ultima)) porMes.set(p.mes, (porMes.get(p.mes) ?? 0) + p.valor);
+  for (const p of previstas(hoje, desde)) if (contam.has(p.ultima)) porMes.set(p.mes, (porMes.get(p.mes) ?? 0) + p.valor);
   return porMes;
 }
 
