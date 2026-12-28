@@ -603,6 +603,30 @@ const novoLanc = (conta: string, data: string, valor: number, categoria: number 
 };
 const MERCADO = 3, RENDA = 18, TRANSFERENCIA = 19;
 
+test("comprometido: parcelas manuais até a última, conta só na vigência e sem compras à vista", async () => {
+  const ver = async () => (await chamar("GET", "/api/analises")).d;
+  const { mes_atual: atual, comprometido: antes } = await ver();
+  const mes = (i: number) => somarMes(atual, i);
+  const caixa = async (i: number) => (await chamar("GET", "/api/compromissos?mes=" + mes(i))).d.total;
+  const primeiro = await caixa(1), distante = await caixa(10);
+  db.exec("SAVEPOINT previsao");
+  try {
+    db.prepare("INSERT INTO contas (id,tipo,nome,dia_vencimento,comeca_em,pessoa) VALUES ('lua','CREDIT','Lua',12,?,'PF')").run(atual);
+    novoLanc("lua", atual + "-12", -1200, MERCADO, { descricao: "Loja", parcela: 1, total_parcelas: 11, fatura_mes: mes(1) });
+    novoLanc("lua", mes(1) + "-12", -800, MERCADO, { descricao: "Café", fatura_mes: mes(1) });
+    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,inicio,fim) VALUES ('Jardim',700,4,?,?)").run(mes(9), mes(10));
+    const { comprometido } = await ver();
+    assert.equal(await caixa(1), primeiro + 2000);
+    assert.equal(await caixa(10), distante + 1900);
+    for (const [i, m] of comprometido.entries()) {
+      assert.equal(m.parcelas - antes[i].parcelas, i === 0 ? 1200 : 0);
+      assert.equal(m.previstas - antes[i].previstas, i > 0 && i < 11 ? 1200 : 0);
+      assert.equal(m.recorrentes - antes[i].recorrentes, i === 8 || i === 9 ? 700 : 0);
+    }
+  } finally { db.exec("ROLLBACK TO previsao; RELEASE previsao"); }
+});
+
+
 test("orçamento e Resumo contam o mesmo: sem removido, ignorado, transferência, PJ e oculta; estorno e reembolso abatem", async () => {
   const banco = novaConta("BANK"), cartao = novaConta("CREDIT");
   novoLanc(banco, "2020-03-05", -10000, MERCADO);
@@ -1951,7 +1975,7 @@ test("alarme e análises: mesma janela no acumulado, aviso do início que mudou,
   const lancada = await ver(), total = (x: typeof base, i: number) => x.a.comprometido[i].parcelas + x.a.comprometido[i].recorrentes;
   assert.equal(lancada.r.gasto, base.r.gasto + 5000);
   assert.deepEqual([lancada.r.por_dia.recorrentes, lancada.r.por_dia.livre], [base.r.por_dia.recorrentes - 5000, base.r.por_dia.livre]);
-  assert.deepEqual([lancada.a.comprometido[0].recorrentes, total(lancada, 0)], [base.a.comprometido[0].recorrentes - 5000, total(base, 0)]);
+  assert.deepEqual([lancada.a.comprometido[0].recorrentes, total(lancada, 0)], [base.a.comprometido[0].recorrentes, total(base, 0)]);
   assert.deepEqual(lancada.a.comprometido.slice(1), base.a.comprometido.slice(1));
   limpar();
   await cliente.close();
@@ -2867,12 +2891,19 @@ test("conta à mão na API e no MCP: só saída de conta PF acha o pagamento; ma
   assert.deepEqual([la.valor, la.pago_por], [61, { data: `${P}-05`, descricao: agua, conta: `conta ${nConta - 3}` }]);
   await cliente.close();
 
-  // nada fora da página muda: Resumo, Orçamento, alarme, Análises, patrimônio, Recorrentes e o rodapé de Lançamentos
-  assert.deepEqual(await fotos(), antes);
+  // Só a previsão de compromissos muda enquanto houver cadastros.
+  const comCadastros = await fotos();
+  for (const u of Object.keys(antes)) {
+    if (u.startsWith("/api/analises")) {
+      const { comprometido, ...resto } = comCadastros[u] as Record<string, unknown>;
+      assert.deepEqual({ ...resto, comprometido: (antes[u] as any).comprometido }, antes[u]);
+    } else assert.deepEqual(comCadastros[u], antes[u]);
+  }
   // apagar leva as marcas
   for (const k of [a, e, z, m]) assert.equal((await chamar("DELETE", `/api/compromissos/manuais/${k.id}`)).status, 200);
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM compromissos_pagos").get() as { n: number }).n, 0);
   assert.deepEqual(await Promise.all(meses.map(doMes)), linhasAntes);
+  assert.deepEqual(await fotos(), antes);
 
   for (const c of [banco, cartao, pj, oculta]) {
     db.prepare("DELETE FROM lancamentos WHERE conta_id = ?").run(c);

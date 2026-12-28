@@ -21,7 +21,7 @@ import { diasDoMes, faltaParaMetas, fechadosAntes, mediana, MESES_ACUMULADO, niv
 import { datarParcelas, salvarConexao, sincronizar, sincronizarAtualizados } from "./sync.js";
 import {
   aCaminhoDoMes, BASE_RESUMO, diasComDado, ENTRADA, ESTORNO, fimDoMes, GASTO, gastosPorCategoria, historicoPF, LANCAMENTOS, listarRecorrentes, naoApareceuPF,
-  NO_RESUMO, normalPorCategoria, periodo, previstasPF, reguaDoMes, SOMA, somar, totaisDoMes, totaisPorMes, ultimoDiaComDado,
+  NO_RESUMO, normalPorCategoria, periodo, previstasPF, reguaDoMes, SOMA, somar, totaisDoMes, ultimoDiaComDado,
 } from "./totais.js";
 import { carregarRegras, limparCacheCategorias, NOMES_FIXOS, previaDaRegra, PRIORIDADE_PADRAO, reaplicarRegras, regraIgual } from "./categorizar.js";
 import type {
@@ -1065,13 +1065,22 @@ app.get("/api/analises", async (req): Promise<Analises> => {
   })).filter((c) => c.gasto || c.normal || c.mes_passado || c.orcado);
 
   // já comprometido: o que já está lançado nos próximos meses (parcelas), as parcelas que o banco não mandou e as recorrentes, se continuarem
-  const todos = totaisPorMes(somarMes(mesAtual, MESES_A_FRENTE));
   const naoMandadas = previstasPF(hoje);
-  const recorrentes = listarRecorrentes("PF", hoje).filter(deveCobrar);
-  const comprometido = Array.from({ length: MESES_A_FRENTE }, (_, i) => somarMes(mesAtual, i + 1)).map((m) => ({
-    mes: m, parcelas: Math.max(0, todos.find((t) => t.mes === m)?.gasto ?? 0), previstas: naoMandadas.get(m) ?? 0,
-    recorrentes: somar(recorrentes.filter((r) => r.a_lancar.slice(0, 7) <= m).map((r) => r.valor)), esperada: reguaDoMes(m, mesAtual, historico).esperada,
-  }));
+  const lista = listarRecorrentes("PF", hoje);
+  const recorrentes = lista.filter(deveCobrar);
+  const lancadas = db.prepare(`SELECT COALESCE(SUM(${GASTO}),0) AS valor ${BASE_RESUMO} AND l.total_parcelas > 1 AND l.fatura_mes IS NULL`);
+  const comprometido = Array.from({ length: MESES_A_FRENTE }, (_, i) => somarMes(mesAtual, i + 1)).map((m) => {
+    const contas = compromissosDoMes(m, hoje, lista, historico);
+    const manuais = contas.linhas.flatMap((l) => l.tipo === "fatura" && l.manual ? l.parcelas : []);
+    const fixas = contas.linhas.filter((l) => l.tipo === "manual");
+    const cobradas = recorrentes.flatMap((r) => r.cobrancas.filter((c) => c.data.startsWith(m)));
+    return {
+      mes: m, parcelas: Math.max(0, (lancadas.get(...periodo(m, "PF")) as { valor: number }).valor + somar(manuais.filter((p) => !p.prevista).map((p) => p.valor))),
+      previstas: (naoMandadas.get(m) ?? 0) + somar(manuais.filter((p) => p.prevista).map((p) => p.valor)),
+      recorrentes: somar([...fixas, ...cobradas, ...recorrentes.filter((r) => r.a_lancar.slice(0, 7) <= m)].map((r) => r.valor)),
+      esperada: contas.renda.esperada,
+    };
+  });
 
   return {
     mes, mes_atual: mesAtual, inicio, inicio_automatico: historico.inicio_automatico, inicio_definido: historico.inicio_definido, inicio_antes: historico.inicio_antes,
