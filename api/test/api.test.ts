@@ -706,7 +706,7 @@ test("comprometido: parcelas manuais até a última, conta só na vigência e se
   } finally { db.exec("ROLLBACK TO previsao; RELEASE previsao"); }
 });
 
-test("comprometido: a conta do dia 20 mantém seu vínculo depois do pagamento do dia 2", async (t) => {
+for (const inicio of ["2035-01", "2035-06"]) test(`comprometido: conta do dia 20 desde ${inicio} mantém seu vínculo após o pagamento do dia 2`, async (t) => {
   let hoje = "2035-06-01";
   const preparar = db.prepare.bind(db);
   t.mock.method(db, "prepare", (sql: string) => preparar(sql.replace("date('now','localtime') AS hoje", `'${hoje}' AS hoje`)));
@@ -715,7 +715,7 @@ test("comprometido: a conta do dia 20 mantém seu vínculo depois do pagamento d
     const banco = novaConta("BANK");
     const pagar = (mes: string, dia: string, valor: number) =>
       novoLanc(banco, mes + "-" + dia, -valor, MERCADO, { descricao_original: "Eletrica" });
-    db.exec("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Luz',8000,20,'eletrica','2035-01')");
+    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Luz',8000,20,'eletrica',?)").run(inicio);
     for (const mes of ["2035-01", "2035-02", "2035-03", "2035-04", "2035-05"]) {
       pagar(mes, "02", 15000);
       pagar(mes, "20", 8000);

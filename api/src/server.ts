@@ -4,7 +4,7 @@ import fastifyStatic from "@fastify/static";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { criarServidor } from "./mcp.js";
 import { z, ZodError } from "zod";
-import { candidatosPara, donosDoMes, compromissosDoAno, compromissosDoMes, lerCadastros, lerCartoesManuais, pagaCartaoNaProjecao, parcelasManuaisPF, vale, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
+import { candidatosPara, casar, donosDoMes, compromissosDoAno, compromissosDoMes, lerCadastros, lerCartoesManuais, pagaCartaoNaProjecao, parcelasManuaisPF, vale, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
 import { agora, copiaDoDia, db, migrar, simplificar, transacao } from "./db.js";
 import { env } from "./env.js";
 import { aceitaAntecipado, compraEm } from "./adaptadores.js";
@@ -960,18 +960,18 @@ function compromissosFuturos(hoje: string, lista = listarRecorrentes("PF", hoje)
   const manuais = parcelasManuaisPF(), naoMandadas = previstasPF(hoje);
   const lancadas = db.prepare(`SELECT ${GASTO} AS valor ${BASE_RESUMO}
     AND l.fatura_mes IS NULL AND l.parcela IS NOT NULL AND l.total_parcelas > 1`);
-  const ultimas = lista.filter((r) => !r.cartao && deveCobrar(r)).map((r) => [r.cobrancas.findLast((c) => c.data <= hoje), r] as const);
-  const porLancamento = new Map(ultimas.map(([c, r]) => [c?.id, r]));
+  const ultimas = lista.filter((r) => !r.cartao && deveCobrar(r)).flatMap((r) => {
+    const c = r.cobrancas.findLast((c) => c.data <= hoje);
+    return c ? [{ ...c, nome: nomeDe(r.chave), descricao: r.descricao, conta: r.conta, r }] : [];
+  });
+  const porLancamento = new Map(ultimas.map((c) => [c.id, c.r]));
+  const vinculadas = new Set<number>();
+  for (const m of new Set(ultimas.map((c) => c.data.slice(0, 7))))
+    for (const [id, c] of donosDoMes(m, hoje, cadastros)) if (porLancamento.has(c.id)) vinculadas.add(id);
+  // A cobrança mais próxima pode ser do mês anterior, mesmo no primeiro mês do cadastro.
   const pagas = new Map<number, typeof lista[number]>();
-  for (const m of [...new Set(ultimas.flatMap(([c]) => c ? [c.data.slice(0, 7)] : []))].sort()) {
-    for (const [id, c] of donosDoMes(m, hoje, cadastros)) {
-      const r = porLancamento.get(c.id), anterior = pagas.get(id);
-      if (!r) continue;
-      // Enquanto a conta do mês não chegou, outra do mesmo fornecedor pode ter sido paga antes.
-      const valor = cadastros.find((k) => k.id === id)!.valor;
-      if (!anterior || Math.abs(r.valor - valor) <= Math.abs(anterior.valor - valor)) pagas.set(id, r);
-    }
-  }
+  for (const [id, c] of casar(cadastros.filter((k) => vinculadas.has(k.id)), ultimas))
+    pagas.set(id, porLancamento.get(c.id)!);
   return (mes: string) => {
     const fixas = cadastros.filter((k) => vale(k, mes));
     const candidatas = lista.filter((r) => deveCobrar(r) && !pagaCartaoNaProjecao(r, mes, cartoes));
