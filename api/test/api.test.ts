@@ -603,6 +603,157 @@ const novoLanc = (conta: string, data: string, valor: number, categoria: number 
 };
 const MERCADO = 3, RENDA = 18, TRANSFERENCIA = 19;
 
+test("Mercado Pago: o fim do mês e o dia 5 representam a mesma parcela, sem mexer em mês fechado", async () => {
+  const ver = async () => (await chamar("GET", "/api/analises")).d;
+  const { mes_atual: mes, comprometido } = await ver();
+  const proximo = somarMes(mes, 1), passado = somarMes(mes, -1);
+  const gasto = async (m: string) => (await chamar("GET", "/api/resumo?mes=" + m)).d.saidas;
+  const fim = (m: string) => (db.prepare("SELECT date(?, '+1 month', '-1 day') AS d").get(m + "-01") as { d: string }).d;
+  db.exec("SAVEPOINT virada");
+  try {
+    db.exec("INSERT INTO conexoes (item_id,banco) VALUES ('virada','323')");
+    const c = novaConta("CREDIT", { item: "virada" });
+    const antes = await gasto(mes), fechado = await gasto(passado);
+    const parcela = (data: string, n: number) => novoLanc(c, data, -1700, MERCADO, { status: n === 4 ? "PENDING" : "POSTED", parcela: n, total_parcelas: 6, descricao: "Papelaria" });
+    parcela(fim(passado), 2);
+    parcela(mes + "-05", 3);
+    parcela(fim(mes), 4);
+    const conferir = async () => {
+      assert.equal(await gasto(passado), fechado + 1700);
+      assert.equal(await gasto(mes), antes + 1700);
+      assert.equal((await ver()).comprometido[0].parcelas, comprometido[0].parcelas + 1700);
+    };
+    await conferir();
+    db.prepare("UPDATE lancamentos SET data = ?, status = 'POSTED' WHERE conta_id = ? AND parcela = 4").run(proximo + "-05", c);
+    await conferir();
+
+    novoLanc(c, "2041-02-28", -1700, MERCADO, { parcela: 6, total_parcelas: 6, status: "PENDING" });
+    assert.ok((await chamar("GET", "/api/meses")).d.includes("2041-03"));
+    const lista = (await chamar("GET", "/api/lancamentos?mes=2041-03")).d.itens;
+    assert.ok(lista.some((l: any) => l.data === "2041-02-28" && l.fatura_mes === "2041-03"));
+  } finally { db.exec("ROLLBACK TO virada; RELEASE virada"); }
+});
+
+test("comprometido: parcelas manuais até a última, conta só na vigência e sem compras à vista", async () => {
+  const ver = async () => (await chamar("GET", "/api/analises")).d;
+  const { mes_atual: atual, comprometido: antes } = await ver();
+  const mes = (i: number) => somarMes(atual, i);
+  const caixa = async (i: number) => (await chamar("GET", "/api/compromissos?mes=" + mes(i))).d.total;
+  const primeiro = await caixa(1), distante = await caixa(10);
+  db.exec("SAVEPOINT previsao");
+  try {
+    db.prepare("INSERT INTO contas (id,tipo,nome,dia_vencimento,comeca_em,pessoa) VALUES ('lua','CREDIT','Lua',12,?,'PF')").run(atual);
+    novoLanc("lua", atual + "-12", -1200, MERCADO, { descricao: "Loja", parcela: 1, total_parcelas: 11, fatura_mes: mes(1) });
+    novoLanc("lua", mes(1) + "-12", -800, MERCADO, { descricao: "Café", fatura_mes: mes(1) });
+    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,inicio,fim) VALUES ('Jardim',700,4,?,?)").run(mes(9), mes(10));
+    const { comprometido, total_contas_proximo_mes } = await ver();
+    assert.equal(total_contas_proximo_mes, (await chamar("GET", "/api/compromissos?mes=" + mes(1))).d.total);
+    assert.equal(total_contas_proximo_mes, primeiro + 2000);
+    assert.equal(await caixa(10), distante + 1900);
+    for (const [i, m] of comprometido.entries()) {
+      assert.equal(m.parcelas - antes[i].parcelas, i === 0 ? 1200 : 0);
+      assert.equal(m.previstas - antes[i].previstas, i > 0 && i < 11 ? 1200 : 0);
+      assert.equal(m.recorrentes - antes[i].recorrentes, i === 8 || i === 9 ? 700 : 0);
+    }
+
+    novoLanc("lua", mes(3) + "-12", -1200, MERCADO, { descricao: "Loja", parcela: 3, total_parcelas: 11, fatura_mes: mes(3) });
+    assert.equal((await ver()).comprometido[1].previstas, comprometido[1].previstas);
+    db.exec("DELETE FROM lancamentos WHERE conta_id = 'lua' AND parcela = 3");
+    const segundo = await caixa(2);
+    novoLanc("lua", mes(2) + "-12", -1199, MERCADO, { descricao: "Loja", parcela: 2, total_parcelas: 11, fatura_mes: mes(2) });
+    assert.equal(await caixa(2), segundo - 1);
+    assert.equal((await ver()).comprometido[1].previstas, antes[1].previstas);
+    novoLanc("lua", mes(1) + "-12", -1205, MERCADO, { descricao: "Loja", parcela: 1, total_parcelas: 11, fatura_mes: mes(1) });
+    novoLanc("lua", mes(1) + "-12", -1200, MERCADO, { descricao: "Loja", parcela: 1, total_parcelas: 4, fatura_mes: mes(1) });
+    assert.equal(await caixa(2), segundo - 1 + 1205 + 1200);
+    db.exec("DELETE FROM lancamentos WHERE conta_id = 'lua' AND (parcela = 2 OR valor_centavos = -1205 OR total_parcelas = 4)");
+    db.prepare("INSERT INTO faturas_manuais (conta_id,mes,valor_centavos) VALUES ('lua',?,8300)").run(mes(2));
+    const segunda = (await ver()).comprometido[1];
+    assert.deepEqual(segunda, comprometido[1]);
+    const ritmo = (await chamar("GET", "/api/ritmo?mes=" + mes(2))).d;
+    assert.equal(ritmo.parcelas_previstas, segunda.previstas);
+    assert.equal(ritmo.comprometido, segunda.parcelas + segunda.previstas + segunda.recorrentes);
+    const { cliente, usar } = await ligarMcp();
+    try {
+      const analises = await usar("analises");
+      for (const [i, m] of comprometido.entries()) {
+        const resumo = (await chamar("GET", "/api/ritmo?mes=" + m.mes)).d;
+        const total = m.parcelas + m.previstas + m.recorrentes, a = analises.comprometido[i];
+        assert.equal(resumo.comprometido, total);
+        assert.equal((await usar("ritmo_do_mes", { mes: m.mes })).ja_comprometido, total / 100);
+        assert.equal(Math.round((a.parcelas + a.parcelas_previstas + a.recorrentes) * 100), total);
+      }
+      const r = await usar("ritmo_do_mes", { mes: mes(2) });
+      assert.equal(r.parcelas_previstas_fora_do_gasto, segunda.previstas / 100);
+      assert.equal(r.ja_comprometido, ritmo.comprometido / 100);
+      assert.equal((await usar("analises")).total_contas_proximo_mes, total_contas_proximo_mes / 100);
+    } finally { await cliente.close(); }
+    const caixaAntes = await caixa(2);
+    novoLanc("lua", mes(2) + "-12", -1200, MERCADO, { descricao: "Loja", parcela: 2, total_parcelas: 11, fatura_mes: mes(2) });
+    const detalhada = (await ver()).comprometido[1];
+    assert.equal(detalhada.parcelas, segunda.parcelas + 1200);
+    assert.equal(detalhada.previstas, segunda.previstas - 1200);
+    db.exec("UPDATE lancamentos SET ignorado = 1 WHERE conta_id = 'lua' AND parcela = 2");
+    assert.equal((await ver()).comprometido[1].parcelas, segunda.parcelas);
+    assert.equal(await caixa(2), caixaAntes);
+    const banco = novaConta("CREDIT");
+    for (const descricao_original of ["Farmacia 24/7", "Show 12/10"])
+      novoLanc(banco, mes(2) + "-05", -1400, MERCADO, { descricao_original });
+    assert.equal((await ver()).comprometido[1].parcelas, segunda.parcelas);
+    const semEnvio = (await ver()).comprometido;
+    novoLanc("lua", mes(2) + "-12", -3400, TRANSFERENCIA, { descricao: "Envio", parcela: 1, total_parcelas: 3, fatura_mes: mes(2) });
+    assert.deepEqual((await ver()).comprometido, semEnvio);
+  } finally { db.exec("ROLLBACK TO previsao; RELEASE previsao"); }
+});
+
+for (const inicio of ["2035-01", "2035-06"]) test(`comprometido: conta do dia 20 desde ${inicio} mantém seu vínculo após o pagamento do dia 2`, async (t) => {
+  let hoje = "2035-06-01";
+  const preparar = db.prepare.bind(db);
+  t.mock.method(db, "prepare", (sql: string) => preparar(sql.replace("date('now','localtime') AS hoje", `'${hoje}' AS hoje`)));
+  db.exec("SAVEPOINT vinculo");
+  try {
+    const banco = novaConta("BANK");
+    const pagar = (mes: string, dia: string, valor: number) =>
+      novoLanc(banco, mes + "-" + dia, -valor, MERCADO, { descricao_original: "Eletrica" });
+    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Luz',8000,20,'eletrica',?)").run(inicio);
+    for (const mes of ["2035-01", "2035-02", "2035-03", "2035-04", "2035-05"]) {
+      pagar(mes, "02", 15000);
+      pagar(mes, "20", 8000);
+    }
+    for (hoje of ["2035-06-01", "2035-06-10", "2035-06-28"]) {
+      if (hoje.endsWith("10")) pagar("2035-06", "02", 15000);
+      if (hoje.endsWith("28")) pagar("2035-06", "20", 8000);
+      const { mes_atual, comprometido } = (await chamar("GET", "/api/analises")).d;
+      assert.equal(mes_atual, "2035-06");
+      assert.equal(comprometido[0].recorrentes, 23000, hoje);
+    }
+  } finally { db.exec("ROLLBACK TO vinculo; RELEASE vinculo"); }
+});
+
+test("comprometido: cada conta substitui no máximo uma recorrente da mesma empresa", async () => {
+  const ver = async () => (await chamar("GET", "/api/analises")).d.comprometido[0];
+  const { mes, recorrentes } = await ver();
+  db.exec("SAVEPOINT energia");
+  try {
+    const banco = novaConta("BANK");
+    const serie = (descricao_original: string, valor: number) => {
+      for (const i of [2, 3, 4, 5]) novoLanc(banco, somarMes(mes, -i) + "-20", -valor, MERCADO, { descricao_original });
+    };
+    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Luz',15000,20,'eletrica',?)").run(mes);
+    serie("Eletrica", 8000);
+    assert.equal((await ver()).recorrentes - recorrentes, 23000);
+    db.prepare("UPDATE compromissos SET inicio = ? WHERE texto = 'eletrica'").run(somarMes(mes, -2));
+    assert.equal((await ver()).recorrentes - recorrentes, 15000); // o pagamento conhecido prevalece mesmo com valor distante
+    db.prepare("UPDATE compromissos SET inicio = ? WHERE texto = 'eletrica'").run(mes);
+    serie("Eletrica", 15000);
+    assert.equal((await ver()).recorrentes - recorrentes, 23000);
+    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Sol',7000,20,'sol',?)").run(mes);
+    serie("Escola Solar", 50000);
+    assert.equal((await ver()).recorrentes - recorrentes, 80000);
+  } finally { db.exec("ROLLBACK TO energia; RELEASE energia"); }
+});
+
+
 test("orçamento e Resumo contam o mesmo: sem removido, ignorado, transferência, PJ e oculta; estorno e reembolso abatem", async () => {
   const banco = novaConta("BANK"), cartao = novaConta("CREDIT");
   novoLanc(banco, "2020-03-05", -10000, MERCADO);
@@ -1946,12 +2097,32 @@ test("alarme e análises: mesma janela no acumulado, aviso do início que mudou,
   limpar();
   for (const id of [esporadica, reembolsada, comum]) assert.equal((await chamar("DELETE", `/api/categorias/${id}`)).status, 200);
 
+  // A cobrança em conta passa a ser representada pela fatura a partir do início do cartão.
+  db.exec("SAVEPOINT cartao");
+  try {
+    db.prepare("INSERT INTO contas (id,tipo,nome,dia_vencimento,comeca_em,texto_pagamento,pessoa) VALUES ('sol','CREDIT','Sol',14,?,'academia','PF')").run(m(2));
+    const depois = await ver();
+    assert.equal(depois.r.por_dia.recorrentes, base.r.por_dia.recorrentes);
+    assert.equal(depois.a.comprometido[0].recorrentes, base.a.comprometido[0].recorrentes);
+    assert.equal(depois.a.comprometido[1].recorrentes, base.a.comprometido[1].recorrentes - 5000);
+    db.prepare("UPDATE contas SET comeca_em = ? WHERE id = 'sol'").run(mes);
+    assert.equal((await ver()).r.por_dia.recorrentes, base.r.por_dia.recorrentes - 5000);
+    db.prepare("UPDATE contas SET comeca_em = ? WHERE id = 'sol'").run(m(-2));
+    const gasto = await ver();
+    assert.equal(gasto.r.por_dia.recorrentes, base.r.por_dia.recorrentes);
+    assert.equal(gasto.a.comprometido[0].recorrentes, base.a.comprometido[0].recorrentes);
+    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio,fim) VALUES ('Clube',6100,5,?,?,?)")
+      .run(normalizarTexto("ACADÊMIA"), m(1), m(2));
+    const limitada = (await ver()).a.comprometido;
+    for (const i of [0, 1, 2]) assert.equal(limitada[i].recorrentes - base.a.comprometido[i].recorrentes, i < 2 ? 1100 : 0);
+  } finally { db.exec("ROLLBACK TO cartao; RELEASE cartao"); }
+
   // V11: a academia deste mês e a do próximo já lançadas: estão no gasto, não no que ainda vem
   for (const k of [0, 1]) novoLanc(conta, `${m(k)}-28`, -5000, MERCADO, { descricao_original: "Academia", descricao: "Academia" });
   const lancada = await ver(), total = (x: typeof base, i: number) => x.a.comprometido[i].parcelas + x.a.comprometido[i].recorrentes;
   assert.equal(lancada.r.gasto, base.r.gasto + 5000);
   assert.deepEqual([lancada.r.por_dia.recorrentes, lancada.r.por_dia.livre], [base.r.por_dia.recorrentes - 5000, base.r.por_dia.livre]);
-  assert.deepEqual([lancada.a.comprometido[0].recorrentes, total(lancada, 0)], [base.a.comprometido[0].recorrentes - 5000, total(base, 0)]);
+  assert.deepEqual([lancada.a.comprometido[0].recorrentes, total(lancada, 0)], [base.a.comprometido[0].recorrentes, total(base, 0)]);
   assert.deepEqual(lancada.a.comprometido.slice(1), base.a.comprometido.slice(1));
   limpar();
   await cliente.close();
@@ -2867,12 +3038,21 @@ test("conta à mão na API e no MCP: só saída de conta PF acha o pagamento; ma
   assert.deepEqual([la.valor, la.pago_por], [61, { data: `${P}-05`, descricao: agua, conta: `conta ${nConta - 3}` }]);
   await cliente.close();
 
-  // nada fora da página muda: Resumo, Orçamento, alarme, Análises, patrimônio, Recorrentes e o rodapé de Lançamentos
-  assert.deepEqual(await fotos(), antes);
+  // Só a previsão de compromissos muda enquanto houver cadastros.
+  const comCadastros = await fotos();
+  for (const u of Object.keys(antes)) {
+    if (u.startsWith("/api/analises")) {
+      const { comprometido, total_contas_proximo_mes, ...resto } = comCadastros[u] as Record<string, unknown>;
+      assert.deepEqual({ ...resto, total_contas_proximo_mes: (antes[u] as any).total_contas_proximo_mes, comprometido: (antes[u] as any).comprometido }, antes[u]);
+    } else if (u === "/api/ritmo?mes=" + somarMes(atual, 1)) {
+      assert.deepEqual({ ...(comCadastros[u] as object), comprometido: (antes[u] as any).comprometido }, antes[u]);
+    } else assert.deepEqual(comCadastros[u], antes[u]);
+  }
   // apagar leva as marcas
   for (const k of [a, e, z, m]) assert.equal((await chamar("DELETE", `/api/compromissos/manuais/${k.id}`)).status, 200);
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM compromissos_pagos").get() as { n: number }).n, 0);
   assert.deepEqual(await Promise.all(meses.map(doMes)), linhasAntes);
+  assert.deepEqual(await fotos(), antes);
 
   for (const c of [banco, cartao, pj, oculta]) {
     db.prepare("DELETE FROM lancamentos WHERE conta_id = ?").run(c);

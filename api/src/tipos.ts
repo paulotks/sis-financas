@@ -50,7 +50,7 @@ export interface Lancamento {
   compra_em: string | null; // data e hora da compra em Brasília, "AAAA-MM-DD HH:MM" (ou só a data, se o banco não mandou a hora)
   manual: boolean; // de conta manual: edita por inteiro e se apaga
   resto: boolean; // "Fatura (não detalhado)" do cartão manual: mantido pelo app, não se edita
-  fatura_mes: string | null; // AAAA-MM: fatura do cartão manual a que a compra pertence
+  fatura_mes: string | null; // AAAA-MM: fatura manual ou parcela conectada em outro mês
   antecipado: Antecipado | null; // lançado antes de o banco mandar
   juntou: { id: string; descricao: string; data: string; valor_centavos: number } | null; // a do banco: o antecipado que ela substituiu
   paga_conta_id: string | null; // marca avulsa: paga a fatura deste cartão manual
@@ -311,6 +311,7 @@ export interface Ritmo {
   projecao: { min: number; max: number; media: number } | null;
   nao_apareceu: { conta_id: string; conta: string | null; valor: number }[]; // só no mês aberto: teto por cartão, fora de gasto
   a_caminho: ACaminhoDoMes; // dentro de gasto; na projeção entra uma vez só, fora do ritmo
+  comprometido: number | null; // parcelas, recorrentes e contas à mão em mês futuro
   parcelas_previstas: number; // só em mês futuro; fora de gasto
   nivel: Nivel | null;
   falta_metas: number; // quanto falta para sobrar isso (mês aberto: pela projeção)
@@ -334,6 +335,7 @@ export interface Analises {
   meses: { mes: string; aberto: boolean; entradas: number; gasto: number; orcado: number | null; metas: number | null; sobra: number; acumulado: number | null }[];
   dia_a_dia: { dados_ate: string; dias: number[]; anterior: number[] | null; mes_anterior: string; ja_lancado: number; orcado: number | null; esperada: number | null; metas: number };
   categorias: { categoria_id: number; categoria: string; cor: string | null; grupo: Grupo; gasto: number; normal: number | null; mes_passado: number | null; orcado: number | null }[];
+  total_contas_proximo_mes: number;
   comprometido: { mes: string; parcelas: number; previstas: number; recorrentes: number; esperada: number | null }[];
 }
 

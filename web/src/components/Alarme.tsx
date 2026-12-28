@@ -38,14 +38,14 @@ const cor = (valor: number) => (valor < 0 ? "neg" : "pos");
 function Manchete({ r }: { r: Ritmo }) {
   const nome = nomeDoMes(r.mes).toLowerCase();
   const esperada = r.renda.esperada;
-  if (r.situacao === "futuro")
+  if (r.situacao === "futuro" && r.comprometido !== null)
     return (
       <>
         <small>Já comprometido em {nome}</small>
-        <strong>{dinheiro(r.gasto)}</strong>
+        <strong>{dinheiro(r.comprometido)}</strong>
         <p className="mudo">
-          Só em parcelas já lançadas{esperada ? `: ${pct(r.gasto, esperada)} da renda esperada (${dinheiro(esperada)}), antes de o mês começar` : ""}.
-          {r.parcelas_previstas > 0 && ` O cartão ainda não mandou outras, previstas em ${dinheiro(r.parcelas_previstas)}.`}
+          Parcelas, recorrentes e contas à mão{esperada ? `: ${pct(r.comprometido, esperada)} da renda esperada (${dinheiro(esperada)}), antes de o mês começar` : ""}.
+          {r.parcelas_previstas > 0 && ` Inclui ${dinheiro(r.parcelas_previstas)} em parcelas previstas.`}
         </p>
       </>
     );

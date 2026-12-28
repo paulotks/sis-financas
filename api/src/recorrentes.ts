@@ -145,10 +145,12 @@ const decisaoDe = (s: Serie, decisoes: Decisao[]) =>
     .filter((d) => s.some((c) => (d.valor === 0 ? c.nome === nomeDe(d.chave) : c.chave === d.chave && c.valor === d.valor)))
     .sort((a, b) => Number(b.valor > 0) - Number(a.valor > 0) || (a.decidido_em < b.decidido_em ? 1 : -1))[0];
 
+export const parcelaNoTexto = (texto: string | null) => /\d{1,2}\/\d{1,2}\s*$/.test(texto ?? "");
+
 /** `dadosAte` = último dia com dado do banco: antes dele, cobrança que não veio está atrasada; depois, pode ser só dado que não chegou. */
 export function detectarRecorrentes(gastos: Gasto[], hoje: string, decisoes: Decisao[] = [], dadosAte = hoje): Recorrente[] {
   const todas = gastos
-    .filter((g) => !/\d{1,2}\/\d{1,2}\s*$/.test(g.descricao_original ?? "")) // parcela escrita no texto (nem todo banco manda o metadado)
+    .filter((g) => !parcelaNoTexto(g.descricao_original)) // parcela escrita no texto (nem todo banco manda o metadado)
     .map((g) => ({ ...g, chave: chaveDe(g.descricao_original ?? "") }))
     .filter((g) => g.chave)
     .map((g) => ({ ...g, nome: nomeDe(g.chave) }));
