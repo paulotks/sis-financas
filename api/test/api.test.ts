@@ -706,6 +706,30 @@ test("comprometido: parcelas manuais até a última, conta só na vigência e se
   } finally { db.exec("ROLLBACK TO previsao; RELEASE previsao"); }
 });
 
+test("comprometido: a conta do dia 20 mantém seu vínculo depois do pagamento do dia 2", async (t) => {
+  let hoje = "2035-06-01";
+  const preparar = db.prepare.bind(db);
+  t.mock.method(db, "prepare", (sql: string) => preparar(sql.replace("date('now','localtime') AS hoje", `'${hoje}' AS hoje`)));
+  db.exec("SAVEPOINT vinculo");
+  try {
+    const banco = novaConta("BANK");
+    const pagar = (mes: string, dia: string, valor: number) =>
+      novoLanc(banco, mes + "-" + dia, -valor, MERCADO, { descricao_original: "Eletrica" });
+    db.exec("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Luz',8000,20,'eletrica','2035-01')");
+    for (const mes of ["2035-01", "2035-02", "2035-03", "2035-04", "2035-05"]) {
+      pagar(mes, "02", 15000);
+      pagar(mes, "20", 8000);
+    }
+    for (hoje of ["2035-06-01", "2035-06-10", "2035-06-28"]) {
+      if (hoje.endsWith("10")) pagar("2035-06", "02", 15000);
+      if (hoje.endsWith("28")) pagar("2035-06", "20", 8000);
+      const { mes_atual, comprometido } = (await chamar("GET", "/api/analises")).d;
+      assert.equal(mes_atual, "2035-06");
+      assert.equal(comprometido[0].recorrentes, 23000, hoje);
+    }
+  } finally { db.exec("ROLLBACK TO vinculo; RELEASE vinculo"); }
+});
+
 test("comprometido: cada conta substitui no máximo uma recorrente da mesma empresa", async () => {
   const ver = async () => (await chamar("GET", "/api/analises")).d.comprometido[0];
   const { mes, recorrentes } = await ver();

@@ -965,8 +965,11 @@ function compromissosFuturos(hoje: string, lista = listarRecorrentes("PF", hoje)
   const pagas = new Map<number, typeof lista[number]>();
   for (const m of [...new Set(ultimas.flatMap(([c]) => c ? [c.data.slice(0, 7)] : []))].sort()) {
     for (const [id, c] of donosDoMes(m, hoje, cadastros)) {
-      const r = porLancamento.get(c.id);
-      if (r) pagas.set(id, r);
+      const r = porLancamento.get(c.id), anterior = pagas.get(id);
+      if (!r) continue;
+      // Enquanto a conta do mês não chegou, outra do mesmo fornecedor pode ter sido paga antes.
+      const valor = cadastros.find((k) => k.id === id)!.valor;
+      if (!anterior || Math.abs(r.valor - valor) <= Math.abs(anterior.valor - valor)) pagas.set(id, r);
     }
   }
   return (mes: string) => {
