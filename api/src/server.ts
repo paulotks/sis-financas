@@ -957,7 +957,7 @@ function semAsQueEstaoACaminho(lista: Recorrente[]) {
 /** Mesma previsão no Resumo e em Análises. A fatura inteira só aparece no total de caixa. */
 function preverCompromissos(hoje: string, lista = listarRecorrentes("PF", hoje)) {
   const cartoes = lerCartoesManuais(), cadastros = lerCadastros();
-  const manuais = parcelasManuaisPF(), naoMandadas = previstasPF(hoje, hoje.slice(0, 7));
+  const manuais = parcelasManuaisPF(hoje.slice(0, 7)), naoMandadas = previstasPF(hoje, hoje.slice(0, 7));
   const lancadas = db.prepare(`SELECT ${GASTO} AS valor ${BASE_RESUMO}
     AND l.fatura_mes IS NULL AND l.parcela IS NOT NULL AND l.total_parcelas > 1`);
   const ultimas = lista.filter((r) => !r.cartao && deveCobrar(r)).flatMap((r) => {
@@ -989,15 +989,19 @@ function preverCompromissos(hoje: string, lista = listarRecorrentes("PF", hoje))
     if (mes === hoje.slice(0, 7)) {
       // As já lançadas entram pelo gasto real. A marca sem lançamento só tira a conta da previsão.
       const donos = donosDoMes(mes, hoje, cadastros);
-      const marcas = db.prepare("SELECT compromisso_id FROM compromissos_pagos WHERE mes = ?").all(mes);
-      const pendentes = fixas.filter((k) => {
-        if (marcas.some((m) => m.compromisso_id === k.id)) return false;
+      const quitadas = new Set(db.prepare("SELECT compromisso_id FROM compromissos_pagos WHERE mes = ?").all(mes).map((m) => m.compromisso_id));
+      for (const k of fixas) {
         const pagamento = donos.get(k.id);
-        if (!pagamento) return true;
-        // Duas casas com a mesma empresa: a cobrança da outra casa não quita esta.
+        if (!pagamento) continue;
         const cobrada = porLancamento.get(pagamento.id);
-        return cobrada && pagas.has(k.id) && cobrada !== pagas.get(k.id);
-      });
+        // O valor pode ter aproximado o pagamento da casa errada. Prefira o vínculo da recorrente.
+        if (cobrada && pagas.has(k.id) && pagas.get(k.id) !== cobrada) {
+          const outra = fixas.find((x) => x.texto === k.texto && !donos.has(x.id) && !quitadas.has(x.id) &&
+            (!pagas.has(x.id) || pagas.get(x.id) === cobrada));
+          if (outra) quitadas.add(outra.id);
+        } else quitadas.add(k.id);
+      }
+      const pendentes = fixas.filter((k) => !quitadas.has(k.id));
       return { mes, parcelas: 0, previstas, recorrentes: somar([...pendentes, ...semAsQueEstaoACaminho(aVir)].map((r) => r.valor)),
         pagamentos: [...donos.values()].map((c) => c.id) };
     }
@@ -1026,6 +1030,7 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const aVir = aberto ? aberto.recorrentes + aberto.previstas : 0;
   const cobrancasFixas = new Set(lista.filter((r) => r.status !== "ignorada").flatMap((r) => r.cobrancas.map((c) => c.id)));
   for (const id of aberto?.pagamentos ?? []) cobrancasFixas.add(id);
+  if (aberto) for (const t of anteriores) for (const c of donosDoMes(t.mes, hoje).values()) cobrancasFixas.add(c.id);
   const gastoEntre = (de: string, ate: string, fixa?: boolean) =>
     somar((db.prepare(`SELECT l.id, COALESCE(l.total_parcelas, 0) AS parcelas, ${GASTO} AS gasto ${BASE_RESUMO}`).all(de, ate, "PF") as { id: string; parcelas: number; gasto: number | null }[])
       .filter((l) => fixa === undefined || fixa === (cobrancasFixas.has(l.id) || l.parcelas > 1 || l.id.startsWith("resto-")))

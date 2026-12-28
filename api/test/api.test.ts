@@ -726,9 +726,70 @@ for (const inicio of ["2035-01", "2035-06"]) test(`comprometido: conta do dia 20
       const { mes_atual, comprometido } = (await chamar("GET", "/api/analises")).d;
       assert.equal(mes_atual, "2035-06");
       assert.equal(comprometido[0].recorrentes, 23000, hoje);
-      assert.equal((await chamar("GET", "/api/ritmo")).d.dia_a_dia.fixas, 23000, hoje);
     }
   } finally { db.exec("ROLLBACK TO vinculo; RELEASE vinculo"); }
+});
+
+function ritmoEm(t: import("node:test").TestContext) {
+  let hoje = "2035-01-01";
+  const preparar = db.prepare.bind(db);
+  t.mock.method(db, "prepare", (sql: string) => preparar(sql.replace("date('now','localtime') AS hoje", `'${hoje}' AS hoje`)));
+  db.exec("SAVEPOINT fixas");
+  t.after(() => db.exec("ROLLBACK TO fixas; RELEASE fixas"));
+  return async (data: string) => {
+    hoje = data;
+    db.prepare("UPDATE conexoes SET atualizado_pluggy = ?").run(hoje + "T15:00:00Z");
+    return (await chamar("GET", "/api/ritmo")).d;
+  };
+}
+
+test("ritmo: a fatura informada já contém a parcela antes do detalhe", async (t) => {
+  const ler = ritmoEm(t), id = "12345678-1234-4123-8123-123456789abc";
+  db.prepare("INSERT INTO contas (id,tipo,nome,dia_vencimento,comeca_em,pessoa) VALUES (?,'CREDIT','Lua',12,'2034-12','PF')").run(id);
+  novoLanc(id, "2034-12-01", -20000, MERCADO, { descricao: "Loja", parcela: 1, total_parcelas: 3, fatura_mes: "2034-12" });
+  assert.equal((await ler("2035-01-05")).dia_a_dia.fixas, 20000);
+  db.prepare("INSERT INTO faturas_manuais (conta_id, mes, valor_centavos) VALUES (?, '2035-01', 60000)").run(id);
+  novoLanc(id, "2035-01-12", -60000, MERCADO, { id: "resto-lua", fatura_mes: "2035-01" });
+  for (const dia of ["05", "15", "25"]) {
+    if (dia === "25") {
+      db.exec("UPDATE lancamentos SET valor_centavos = -40000 WHERE id = 'resto-lua'");
+      novoLanc(id, "2035-01-01", -20000, MERCADO, { descricao: "Loja", parcela: 2, total_parcelas: 3, fatura_mes: "2035-01" });
+    }
+    const r = await ler("2035-01-" + dia);
+    assert.deepEqual([r.gasto, r.dia_a_dia.fixas], [60000, 60000]);
+  }
+});
+
+for (const inicio of ["2034-09", "2035-01"]) test(`ritmo: duas contas de luz desde ${inicio}, a primeira muda de valor`, async (t) => {
+  const ler = ritmoEm(t), banco = novaConta("BANK");
+  const pagar = (data: string, valor: number) => novoLanc(banco, data, -valor, MERCADO, { descricao_original: "Eletrica" });
+  db.prepare(`INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES
+    ('Luz 1',20000,2,'eletrica',?), ('Luz 2',15000,20,'eletrica',?)`).run(inicio, inicio);
+  for (const m of ["09", "10", "11", "12"]) {
+    pagar(`2034-${m}-02`, 20000);
+    pagar(`2034-${m}-20`, 15000);
+  }
+  assert.equal((await ler("2035-01-01")).dia_a_dia.fixas, 35000);
+  pagar("2035-01-02", 17000);
+  for (const dia of ["02", "19", "25"]) {
+    if (dia === "25") pagar("2035-01-20", 15000);
+    assert.equal((await ler("2035-01-" + dia)).dia_a_dia.fixas, 32000, dia);
+  }
+});
+
+test("ritmo: escola paga nos meses anteriores não aumenta o dia a dia", async (t) => {
+  const ler = ritmoEm(t), banco = novaConta("BANK");
+  db.exec("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Escola',70000,20,'escola','2035-01')");
+  for (const [mes, gasto] of [["2034-12", 72000], ["2035-01", 2000], ["2035-02", 6000]] as const) {
+    novoLanc(banco, mes + "-01", 300000, RENDA);
+    novoLanc(banco, mes + "-22", -gasto, MERCADO);
+    if (mes !== "2034-12") novoLanc(banco, mes + "-20", -70000, MERCADO, { descricao_original: "Escola" });
+  }
+  novoLanc(banco, "2035-03-01", -15000, MERCADO);
+  assert.equal((await ler("2035-03-01")).dia_a_dia.fixas, 70000);
+  assert.equal((await ler("2035-03-15")).projecao.media, 96000);
+  novoLanc(banco, "2035-03-20", -70000, MERCADO, { descricao_original: "Escola" });
+  assert.equal((await ler("2035-03-25")).dia_a_dia.gasto, 15000);
 });
 
 for (const dia of ["01", "15", "31"]) test(`ritmo em ${dia}/01: da previsão ao pagamento e ao detalhe das parcelas`, async (t) => {
