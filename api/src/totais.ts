@@ -21,9 +21,9 @@ export const SOMA = "l.ignorado = 0 AND l.status IS NOT 'REMOVIDO'";
 export const NO_RESUMO = `${SOMA} AND cat.grupo IS NOT 'transferencia'`;
 /** Crédito em cartão que não é pagamento de fatura nem transferência. */
 export const ESTORNO = `ct.tipo IS 'CREDIT' AND l.valor_centavos > 0 AND ${NO_RESUMO}`;
-// Só na leitura do gasto. A fatura usa a data original para achar o ciclo e meses fechados ficam intactos.
+// Só na leitura do gasto. A fatura usa a data original para achar o ciclo e a virada do calendário não muda a competência.
 export const DATA_GASTO = `CASE WHEN l.total_parcelas > 1 AND l.parcela > 1 AND l.valor_centavos < 0 AND ct.tipo = 'CREDIT'
-  AND l.data >= date('now','localtime','start of month') AND l.data = date(l.data,'start of month','+1 month','-1 day')
+  AND l.status = 'PENDING' AND l.data = date(l.data,'start of month','+1 month','-1 day')
   AND ct.item_id IN (SELECT item_id FROM conexoes WHERE banco IN (${bancosComParcelaNoFimDoMes.map((b) => `'${b}'`).join(",")}))
   AND NOT EXISTS (SELECT 1 FROM faturas f WHERE f.id = l.fatura_id AND substr(f.vencimento,1,7) = substr(l.data,1,7))
   THEN date(l.data,'+1 day') ELSE l.data END`;

@@ -614,7 +614,7 @@ test("Mercado Pago: o fim do mês e o dia 5 representam a mesma parcela, sem mex
     db.exec("INSERT INTO conexoes (item_id,banco) VALUES ('virada','323')");
     const c = novaConta("CREDIT", { item: "virada" });
     const antes = await gasto(mes), fechado = await gasto(passado);
-    const parcela = (data: string, n: number) => novoLanc(c, data, -1700, MERCADO, { parcela: n, total_parcelas: 6, descricao: "Papelaria" });
+    const parcela = (data: string, n: number) => novoLanc(c, data, -1700, MERCADO, { status: n === 4 ? "PENDING" : "POSTED", parcela: n, total_parcelas: 6, descricao: "Papelaria" });
     parcela(fim(passado), 2);
     parcela(mes + "-05", 3);
     parcela(fim(mes), 4);
@@ -624,8 +624,20 @@ test("Mercado Pago: o fim do mês e o dia 5 representam a mesma parcela, sem mex
       assert.equal((await ver()).comprometido[0].parcelas, comprometido[0].parcelas + 1700);
     };
     await conferir();
-    db.prepare("UPDATE lancamentos SET data = ? WHERE conta_id = ? AND parcela = 4").run(proximo + "-05", c);
+    db.prepare("UPDATE lancamentos SET data = ?, status = 'POSTED' WHERE conta_id = ? AND parcela = 4").run(proximo + "-05", c);
     await conferir();
+
+    // Simula o relógio do SQLite na expressão que o resumo e as análises usam.
+    const { DATA_GASTO, LANCAMENTOS } = await import("../src/totais.js");
+    const datas = (hoje: string) => {
+      const data = DATA_GASTO.replaceAll("'now'", `'${hoje} 12:00:00'`);
+      const meses = db.prepare(`SELECT substr(${data},1,7) AS mes ${LANCAMENTOS} WHERE ct.id = ? ORDER BY l.parcela`).all(c);
+      assert.deepEqual(meses.map((r) => r.mes), ["2031-11", "2031-12", "2032-01"], hoje);
+    };
+    db.prepare("UPDATE lancamentos SET data = CASE parcela WHEN 2 THEN '2031-11-30' WHEN 3 THEN '2031-12-05' ELSE '2031-12-31' END, status = CASE WHEN parcela = 4 THEN 'PENDING' ELSE 'POSTED' END WHERE conta_id = ?").run(c);
+    for (const dia of ["2031-12-28", "2031-12-31", "2032-01-01", "2032-01-05"]) datas(dia);
+    db.prepare("UPDATE lancamentos SET data = '2032-01-05', status = 'POSTED' WHERE conta_id = ? AND parcela = 4").run(c);
+    for (const dia of ["2032-01-05", "2032-02-01"]) datas(dia);
   } finally { db.exec("ROLLBACK TO virada; RELEASE virada"); }
 });
 
