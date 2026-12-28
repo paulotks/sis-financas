@@ -399,6 +399,7 @@ function Linha({ l, categorias, onSalvar, aberto, onEstorno, pagaCartao, editand
           {l.estorno && <button className="link" aria-expanded={aberto} onClick={onEstorno}>De qual compra?</button>}
           {pagaCartao && <span className="selo" title="Marcado à mão: paga a fatura deste cartão manual">paga {pagaCartao}</span>}
           {(l.antecipado || l.juntou) && <AcoesAntecipado l={l} editando={editando} onEditar={onEditar} onAviso={onAviso} />}
+          {!l.manual && l.fatura_mes && <span className="selo">fatura de {mesCurto(l.fatura_mes)}</span>}
           {l.manual && (
             <>
               <span className="selo" title="Lançado à mão, em conta fora do Open Finance">manual{l.fatura_mes && ` · fatura ${mesCurto(l.fatura_mes)}`}</span>

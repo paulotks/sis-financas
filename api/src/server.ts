@@ -383,7 +383,8 @@ const VISIVEL = "l.id NOT IN (SELECT id FROM antecipados WHERE oficial_id IS NOT
 const SELECT_LANC = `
   SELECT l.id, l.conta_id, l.data, l.descricao, l.descricao_original, l.valor_centavos, l.tipo, l.status,
          l.categoria_id, l.categoria_manual, l.categoria_pluggy, l.comerciante, l.parcela, l.total_parcelas,
-         l.notas, l.tags, l.ignorado, l.mcc, l.fatura_mes, l.paga_conta_id, ct.item_id IS NULL AS manual, l.id LIKE 'resto-%' AS resto,
+         l.notas, l.tags, l.ignorado, l.mcc, COALESCE(l.fatura_mes, CASE WHEN ${DATA_GASTO} <> l.data THEN substr(${DATA_GASTO},1,7) END) AS fatura_mes,
+         l.paga_conta_id, ct.item_id IS NULL AS manual, l.id LIKE 'resto-%' AS resto,
          COALESCE(an.cartao_final, json_extract(l.bruto, '$.creditCardMetadata.cardNumber')) AS cartao_final,
          CASE WHEN an.id IS NOT NULL THEN json_object('situacao', CASE WHEN an.oficial_id IS NULL THEN 'esperando' WHEN an.conferir THEN 'conferir' ELSE 'juntado' END,
            'atrasado', json(CASE WHEN an.oficial_id IS NULL AND ${ATRASADO} THEN 'true' ELSE 'false' END), 'sumiu', json(CASE WHEN an.conferir = 2 THEN 'true' ELSE 'false' END),
@@ -762,7 +763,7 @@ app.get("/api/lancamentos/:id/compras", async (req): Promise<Lancamento[]> => {
 });
 
 app.get("/api/meses", async (): Promise<string[]> =>
-  (db.prepare("SELECT DISTINCT substr(data,1,7) AS mes FROM lancamentos ORDER BY mes DESC").all() as { mes: string }[]).map((r) => r.mes),
+  (db.prepare(`SELECT DISTINCT substr(${DATA_GASTO},1,7) AS mes ${LANCAMENTOS} ORDER BY mes DESC`).all() as { mes: string }[]).map((r) => r.mes),
 );
 
 // ---------------- resumo do mês ----------------

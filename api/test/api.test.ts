@@ -638,6 +638,10 @@ test("Mercado Pago: o fim do mês e o dia 5 representam a mesma parcela, sem mex
     for (const dia of ["2031-12-28", "2031-12-31", "2032-01-01", "2032-01-05"]) datas(dia);
     db.prepare("UPDATE lancamentos SET data = '2032-01-05', status = 'POSTED' WHERE conta_id = ? AND parcela = 4").run(c);
     for (const dia of ["2032-01-05", "2032-02-01"]) datas(dia);
+    novoLanc(c, "2041-02-28", -1700, MERCADO, { parcela: 6, total_parcelas: 6, status: "PENDING" });
+    assert.ok((await chamar("GET", "/api/meses")).d.includes("2041-03"));
+    const lista = (await chamar("GET", "/api/lancamentos?mes=2041-03")).d.itens;
+    assert.ok(lista.some((l: any) => l.data === "2041-02-28" && l.fatura_mes === "2041-03"));
   } finally { db.exec("ROLLBACK TO virada; RELEASE virada"); }
 });
 
