@@ -309,7 +309,7 @@ const pagaCartao = (r: Recorrente, mes: string, cartoes: Pick<CartaoManual, "com
 
 // Na projeção, uma cobrança que continuou como gasto depois do cadastro não é pagamento do cartão.
 export const pagaCartaoNaProjecao = (r: Recorrente, mes: string, cartoes: CartaoManual[]) =>
-  pagaCartao(r, mes, cartoes.filter((k) => r.ultima.slice(0, 7) < k.comeca_em || r.categoria === "Pagamento de fatura"));
+  pagaCartao(r, mes, cartoes.filter((k) => r.ultima.slice(0, 7) < k.comeca_em));
 
 interface PagamentoManual { id: string; data: string; valor: number; nome: string; paga_conta_id: string | null; dono?: string | null }
 
@@ -351,8 +351,8 @@ function previstasManuais(parcelada: LancadoNoManual[], mes: string) {
 export function parcelasManuaisPF() {
   const compras = db.prepare(`SELECT l.conta_id, l.valor_centavos AS valor, l.fatura_mes, ct.comeca_em,
       COALESCE(l.descricao, l.descricao_original, '') AS descricao, l.parcela, l.total_parcelas, l.ignorado
-    FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id
-    WHERE ct.item_id IS NULL AND ct.tipo = 'CREDIT' AND ct.pessoa = 'PF' AND ct.oculta = 0
+    ${LANCAMENTOS} WHERE cat.grupo IS NOT 'transferencia'
+      AND ct.item_id IS NULL AND ct.tipo = 'CREDIT' AND ct.pessoa = 'PF' AND ct.oculta = 0
       AND l.fatura_mes IS NOT NULL AND l.total_parcelas > 1 AND l.status IS NOT 'REMOVIDO'`).all() as unknown as
       (LancadoNoManual & { conta_id: string; comeca_em: string; ignorado: number })[];
   const porCartao = new Map<string, typeof compras>();
@@ -365,7 +365,7 @@ export function parcelasManuaisPF() {
     for (const cartao of porCartao.values()) {
       if (cartao[0].comeca_em > mes) continue;
       lancadas -= somar(cartao.filter((l) => !l.ignorado && l.fatura_mes === mes).map((l) => l.valor));
-      previstas += somar(previstasManuais(cartao.filter((l) => l.parcela !== null), mes).map((p) => p.valor));
+      previstas += somar(previstasManuais(cartao.filter((l) => l.parcela !== null && l.fatura_mes <= mes), mes).map((p) => p.valor));
     }
     return { lancadas, previstas };
   };

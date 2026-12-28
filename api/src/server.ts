@@ -4,7 +4,7 @@ import fastifyStatic from "@fastify/static";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { criarServidor } from "./mcp.js";
 import { z, ZodError } from "zod";
-import { candidatosPara, compromissosDoAno, compromissosDoMes, lerCadastros, lerCartoesManuais, pagaCartaoNaProjecao, parcelasManuaisPF, vale, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
+import { candidatosPara, donosDoMes, compromissosDoAno, compromissosDoMes, lerCadastros, lerCartoesManuais, pagaCartaoNaProjecao, parcelasManuaisPF, vale, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
 import { agora, copiaDoDia, db, migrar, simplificar, transacao } from "./db.js";
 import { env } from "./env.js";
 import { aceitaAntecipado, compraEm } from "./adaptadores.js";
@@ -16,7 +16,7 @@ import { tipoDeLoja } from "./mcc.js";
 import { lerMetas, listarMetas, mesmaPosicao, metasDoMes } from "./metas.js";
 import { INVESTIMENTOS, patrimonio, posicoes, registrarSaldos } from "./patrimonio.js";
 import { ErroPluggy, pluggy } from "./pluggy.js";
-import { chaveDe, deveCobrar, nomeDe, parcelaNoTexto } from "./recorrentes.js";
+import { chaveDe, deveCobrar, nomeDe } from "./recorrentes.js";
 import { diasDoMes, faltaParaMetas, fechadosAntes, mediana, MESES_ACUMULADO, nivelDo, projetarMes, somarMes } from "./ritmo.js";
 import { datarParcelas, salvarConexao, sincronizar, sincronizarAtualizados } from "./sync.js";
 import {
@@ -958,15 +958,31 @@ function semAsQueEstaoACaminho(lista: Recorrente[]) {
 function compromissosFuturos(hoje: string, lista = listarRecorrentes("PF", hoje)) {
   const cartoes = lerCartoesManuais(), cadastros = lerCadastros();
   const manuais = parcelasManuaisPF(), naoMandadas = previstasPF(hoje);
-  const lancadas = db.prepare(`SELECT ${GASTO} AS valor, l.total_parcelas, l.descricao_original, l.descricao
-    ${BASE_RESUMO} AND l.fatura_mes IS NULL AND (l.total_parcelas > 1 OR l.descricao_original LIKE '%/%' OR l.descricao LIKE '%/%')`);
+  const lancadas = db.prepare(`SELECT ${GASTO} AS valor ${BASE_RESUMO}
+    AND l.fatura_mes IS NULL AND l.parcela IS NOT NULL AND l.total_parcelas > 1`);
+  const ultimas = lista.filter((r) => !r.cartao && deveCobrar(r)).map((r) => [r.cobrancas.findLast((c) => c.data <= hoje), r] as const);
+  const porLancamento = new Map(ultimas.map(([c, r]) => [c?.id, r]));
+  const pagas = new Map<number, typeof lista[number]>();
+  for (const m of [...new Set(ultimas.flatMap(([c]) => c ? [c.data.slice(0, 7)] : []))].sort()) {
+    for (const [id, c] of donosDoMes(m, hoje, cadastros)) {
+      const r = porLancamento.get(c.id);
+      if (r) pagas.set(id, r);
+    }
+  }
   return (mes: string) => {
     const fixas = cadastros.filter((k) => vale(k, mes));
-    const recorrentes = lista.filter((r) => deveCobrar(r) && !pagaCartaoNaProjecao(r, mes, cartoes) &&
-      (r.cartao || !fixas.some((k) => k.texto && nomeDe(r.chave).includes(k.texto))));
+    const candidatas = lista.filter((r) => deveCobrar(r) && !pagaCartaoNaProjecao(r, mes, cartoes));
+    // O pagamento conhecido tem prioridade sobre a semelhança de nome e valor.
+    const usadas = new Set(fixas.map((k) => pagas.get(k.id)));
+    for (const k of fixas) {
+      if (!k.texto || pagas.has(k.id)) continue;
+      const pares = candidatas.filter((r) => !r.cartao && !usadas.has(r)).filter((r) => nomeDe(r.chave).includes(k.texto!))
+        .map((r) => ({ r, d: Math.abs(r.valor - k.valor) })).sort((a, b) => a.d - b.d);
+      if (pares[0] && pares[0].d <= k.valor * 0.25 && pares[0].d !== pares[1]?.d) usadas.add(pares[0].r);
+    }
+    const recorrentes = candidatas.filter((r) => !usadas.has(r));
     const cobradas = recorrentes.flatMap((r) => r.cobrancas.filter((c) => c.data.startsWith(mes)));
-    const parcelas = lancadas.all(...periodo(mes, "PF")) as { valor: number; total_parcelas: number | null; descricao_original: string | null; descricao: string | null }[];
-    const doBanco = parcelas.filter((l) => (l.total_parcelas ?? 0) > 1 || parcelaNoTexto(l.descricao_original) || parcelaNoTexto(l.descricao));
+    const doBanco = lancadas.all(...periodo(mes, "PF")) as { valor: number }[];
     const manual = manuais(mes);
     return {
       mes, parcelas: Math.max(0, somar(doBanco.map((p) => p.valor)) + manual.lancadas),
