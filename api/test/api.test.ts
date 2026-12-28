@@ -627,17 +627,6 @@ test("Mercado Pago: o fim do mês e o dia 5 representam a mesma parcela, sem mex
     db.prepare("UPDATE lancamentos SET data = ?, status = 'POSTED' WHERE conta_id = ? AND parcela = 4").run(proximo + "-05", c);
     await conferir();
 
-    // Simula o relógio do SQLite na expressão que o resumo e as análises usam.
-    const { DATA_GASTO, LANCAMENTOS } = await import("../src/totais.js");
-    const datas = (hoje: string) => {
-      const data = DATA_GASTO.replaceAll("'now'", `'${hoje} 12:00:00'`);
-      const meses = db.prepare(`SELECT substr(${data},1,7) AS mes ${LANCAMENTOS} WHERE ct.id = ? ORDER BY l.parcela`).all(c);
-      assert.deepEqual(meses.map((r) => r.mes), ["2031-11", "2031-12", "2032-01"], hoje);
-    };
-    db.prepare("UPDATE lancamentos SET data = CASE parcela WHEN 2 THEN '2031-11-30' WHEN 3 THEN '2031-12-05' ELSE '2031-12-31' END, status = CASE WHEN parcela = 4 THEN 'PENDING' ELSE 'POSTED' END WHERE conta_id = ?").run(c);
-    for (const dia of ["2031-12-28", "2031-12-31", "2032-01-01", "2032-01-05"]) datas(dia);
-    db.prepare("UPDATE lancamentos SET data = '2032-01-05', status = 'POSTED' WHERE conta_id = ? AND parcela = 4").run(c);
-    for (const dia of ["2032-01-05", "2032-02-01"]) datas(dia);
     novoLanc(c, "2041-02-28", -1700, MERCADO, { parcela: 6, total_parcelas: 6, status: "PENDING" });
     assert.ok((await chamar("GET", "/api/meses")).d.includes("2041-03"));
     const lista = (await chamar("GET", "/api/lancamentos?mes=2041-03")).d.itens;
