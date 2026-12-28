@@ -666,6 +666,30 @@ test("comprometido: parcelas manuais até a última, conta só na vigência e se
       assert.equal(m.previstas - antes[i].previstas, i > 0 && i < 11 ? 1200 : 0);
       assert.equal(m.recorrentes - antes[i].recorrentes, i === 8 || i === 9 ? 700 : 0);
     }
+
+    db.prepare("INSERT INTO faturas_manuais (conta_id,mes,valor_centavos) VALUES ('lua',?,8300)").run(mes(2));
+    const segunda = (await ver()).comprometido[1];
+    assert.deepEqual(segunda, comprometido[1]);
+    const ritmo = (await chamar("GET", "/api/ritmo?mes=" + mes(2))).d;
+    assert.equal(ritmo.parcelas_previstas, segunda.previstas);
+    assert.equal(ritmo.comprometido, segunda.parcelas + segunda.previstas + segunda.recorrentes);
+    const { cliente, usar } = await ligarMcp();
+    try {
+      const r = await usar("ritmo_do_mes", { mes: mes(2) });
+      assert.equal(r.parcelas_previstas_fora_do_gasto, segunda.previstas / 100);
+      assert.equal(r.ja_comprometido, ritmo.comprometido / 100);
+      assert.equal((await usar("analises")).total_contas_proximo_mes, total_contas_proximo_mes / 100);
+    } finally { await cliente.close(); }
+    const caixaAntes = await caixa(2);
+    novoLanc("lua", mes(2) + "-12", -1200, MERCADO, { descricao: "Loja", parcela: 2, total_parcelas: 11, fatura_mes: mes(2) });
+    const detalhada = (await ver()).comprometido[1];
+    assert.equal(detalhada.parcelas, segunda.parcelas + 1200);
+    assert.equal(detalhada.previstas, segunda.previstas - 1200);
+    db.exec("UPDATE lancamentos SET ignorado = 1 WHERE conta_id = 'lua' AND parcela = 2");
+    assert.equal((await ver()).comprometido[1].parcelas, segunda.parcelas);
+    assert.equal(await caixa(2), caixaAntes);
+    novoLanc(novaConta("CREDIT"), mes(2) + "-05", -1400, MERCADO, { descricao_original: "Estante 3/10" });
+    assert.equal((await ver()).comprometido[1].parcelas, segunda.parcelas + 1400);
   } finally { db.exec("ROLLBACK TO previsao; RELEASE previsao"); }
 });
 
@@ -2023,6 +2047,14 @@ test("alarme e análises: mesma janela no acumulado, aviso do início que mudou,
     assert.equal(depois.a.comprometido[1].recorrentes, base.a.comprometido[1].recorrentes - 5000);
     db.prepare("UPDATE contas SET comeca_em = ? WHERE id = 'sol'").run(mes);
     assert.equal((await ver()).r.por_dia.recorrentes, base.r.por_dia.recorrentes - 5000);
+    db.prepare("UPDATE contas SET comeca_em = ? WHERE id = 'sol'").run(m(-2));
+    const gasto = await ver();
+    assert.equal(gasto.r.por_dia.recorrentes, base.r.por_dia.recorrentes);
+    assert.equal(gasto.a.comprometido[0].recorrentes, base.a.comprometido[0].recorrentes);
+    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio,fim) VALUES ('Clube',6100,5,?,?,?)")
+      .run(normalizarTexto("ACADÊMIA"), m(1), m(2));
+    const limitada = (await ver()).a.comprometido;
+    for (const i of [0, 1, 2]) assert.equal(limitada[i].recorrentes - base.a.comprometido[i].recorrentes, i < 2 ? 1100 : 0);
   } finally { db.exec("ROLLBACK TO cartao; RELEASE cartao"); }
 
   // V11: a academia deste mês e a do próximo já lançadas: estão no gasto, não no que ainda vem
@@ -2952,6 +2984,8 @@ test("conta à mão na API e no MCP: só saída de conta PF acha o pagamento; ma
     if (u.startsWith("/api/analises")) {
       const { comprometido, total_contas_proximo_mes, ...resto } = comCadastros[u] as Record<string, unknown>;
       assert.deepEqual({ ...resto, total_contas_proximo_mes: (antes[u] as any).total_contas_proximo_mes, comprometido: (antes[u] as any).comprometido }, antes[u]);
+    } else if (u === "/api/ritmo?mes=" + somarMes(atual, 1)) {
+      assert.deepEqual({ ...(comCadastros[u] as object), comprometido: (antes[u] as any).comprometido }, antes[u]);
     } else assert.deepEqual(comCadastros[u], antes[u]);
   }
   // apagar leva as marcas

@@ -68,7 +68,8 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
 - Fale dos estouros de forma direta e com os números dele, sem sermão.
 - Comparações, tendência e meses futuros: use analises (os mesmos gráficos da página Análises). O mês aberto fica fora do acumulado. Em
   "comprometido", parcelas já estão lançadas; parcelas_previstas são as que o cartão ainda não mandou (estimativa, a partir da última que
-  veio); recorrentes são prováveis (podem ter falso positivo). Diga o que é previsto: só o lançado é certo.
+  veio), inclusive nos cartões manuais. Recorrentes incluem contas à mão vigentes e cobranças prováveis.
+  total_contas_proximo_mes inclui faturas inteiras e fica separado do gráfico. Diga o que é previsto: só o lançado é certo.
 - Dado que o banco não mandou (em contas, por cartão): faturas_que_nao_fecham (falta = total da fatura menos os lançamentos dela; negativa =
   lançamentos a mais) e faturas_que_nao_vieram (há o pagamento, mas não a fatura nem as compras). O gasto daqueles meses está menor que o
   real: diga isso antes de concluir algo deles. ainda_nao_apareceu_ate (em contas e em ritmo_do_mes) é o que o limite do cartão já conta e os
@@ -325,7 +326,7 @@ export function criarServidor(base: string) {
           entrou: reais(r.renda.recebida), renda_extra: reais(r.renda.extra),
           orcado: reais(r.orcado), sobra_planejada: r.renda.esperada === null ? null : reais(r.renda.esperada - r.orcado),
           metas_por_mes: reais(r.metas), falta_para_as_metas: reais(r.falta_metas),
-          gasto: reais(r.gasto), ...(r.a_caminho.cartoes.length > 0 && { compras_a_caminho: enxugarACaminho(r.a_caminho) }), ...(r.situacao === "futuro" && { parcelas_previstas_fora_do_gasto: reais(r.parcelas_previstas) }), sobra: reais(r.sobra), sobra_sem_a_renda_extra: reais(r.sobra - r.renda.extra), teto: reais(r.teto),
+          gasto: reais(r.gasto), ...(r.a_caminho.cartoes.length > 0 && { compras_a_caminho: enxugarACaminho(r.a_caminho) }), ...(r.situacao === "futuro" && { ja_comprometido: reais(r.comprometido), parcelas_previstas_fora_do_gasto: reais(r.parcelas_previstas) }), sobra: reais(r.sobra), sobra_sem_a_renda_extra: reais(r.sobra - r.renda.extra), teto: reais(r.teto),
           projecao_do_gasto: r.projecao && { de: reais(r.projecao.min), ate: reais(r.projecao.max), media: reais(r.projecao.media) },
           dia_a_dia: r.dia_a_dia && {
             contas_fixas_do_mes: reais(r.dia_a_dia.fixas), cabe: reais(r.dia_a_dia.cabe), gasto: reais(r.dia_a_dia.gasto),
@@ -368,6 +369,7 @@ export function criarServidor(base: string) {
           categorias: d.categorias.map((c) => ({
             categoria_id: c.categoria_id, categoria: c.categoria, gasto: reais(c.gasto), normal: reais(c.normal), mes_passado: reais(c.mes_passado), orcado: reais(c.orcado),
           })),
+          total_contas_proximo_mes: reais(d.total_contas_proximo_mes),
           comprometido: d.comprometido.map((m) => ({ mes: m.mes, parcelas: reais(m.parcelas), parcelas_previstas: reais(m.previstas), recorrentes: reais(m.recorrentes), renda_esperada: reais(m.esperada) })),
         };
       }),

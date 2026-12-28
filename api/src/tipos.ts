@@ -311,6 +311,7 @@ export interface Ritmo {
   projecao: { min: number; max: number; media: number } | null;
   nao_apareceu: { conta_id: string; conta: string | null; valor: number }[]; // só no mês aberto: teto por cartão, fora de gasto
   a_caminho: ACaminhoDoMes; // dentro de gasto; na projeção entra uma vez só, fora do ritmo
+  comprometido: number | null; // parcelas, recorrentes e contas à mão em mês futuro
   parcelas_previstas: number; // só em mês futuro; fora de gasto
   nivel: Nivel | null;
   falta_metas: number; // quanto falta para sobrar isso (mês aberto: pela projeção)

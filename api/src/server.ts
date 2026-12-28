@@ -4,7 +4,7 @@ import fastifyStatic from "@fastify/static";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { criarServidor } from "./mcp.js";
 import { z, ZodError } from "zod";
-import { candidatosPara, compromissosDoAno, compromissosDoMes, lerCadastros, lerCartoesManuais, pagaCartao, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
+import { candidatosPara, compromissosDoAno, compromissosDoMes, lerCadastros, lerCartoesManuais, pagaCartaoNaProjecao, parcelasManuaisPF, vale, MINIMO_LETRAS_DO_TEXTO, normalizarTexto } from "./compromissos.js";
 import { agora, copiaDoDia, db, migrar, simplificar, transacao } from "./db.js";
 import { env } from "./env.js";
 import { aceitaAntecipado, compraEm } from "./adaptadores.js";
@@ -16,7 +16,7 @@ import { tipoDeLoja } from "./mcc.js";
 import { lerMetas, listarMetas, mesmaPosicao, metasDoMes } from "./metas.js";
 import { INVESTIMENTOS, patrimonio, posicoes, registrarSaldos } from "./patrimonio.js";
 import { ErroPluggy, pluggy } from "./pluggy.js";
-import { chaveDe, deveCobrar } from "./recorrentes.js";
+import { chaveDe, deveCobrar, nomeDe, parcelaNoTexto } from "./recorrentes.js";
 import { diasDoMes, faltaParaMetas, fechadosAntes, mediana, MESES_ACUMULADO, nivelDo, projetarMes, somarMes } from "./ritmo.js";
 import { datarParcelas, salvarConexao, sincronizar, sincronizarAtualizados } from "./sync.js";
 import {
@@ -954,6 +954,28 @@ function semAsQueEstaoACaminho(lista: Recorrente[]) {
   });
 }
 
+/** Mesma previsão no Resumo e em Análises. A fatura inteira só aparece no total de caixa. */
+function compromissosFuturos(hoje: string, lista = listarRecorrentes("PF", hoje)) {
+  const cartoes = lerCartoesManuais(), cadastros = lerCadastros();
+  const manuais = parcelasManuaisPF(), naoMandadas = previstasPF(hoje);
+  const lancadas = db.prepare(`SELECT ${GASTO} AS valor, l.total_parcelas, l.descricao_original, l.descricao
+    ${BASE_RESUMO} AND l.fatura_mes IS NULL AND (l.total_parcelas > 1 OR l.descricao_original LIKE '%/%' OR l.descricao LIKE '%/%')`);
+  return (mes: string) => {
+    const fixas = cadastros.filter((k) => vale(k, mes));
+    const recorrentes = lista.filter((r) => deveCobrar(r) && !pagaCartaoNaProjecao(r, mes, cartoes) &&
+      (r.cartao || !fixas.some((k) => k.texto && nomeDe(r.chave).includes(k.texto))));
+    const cobradas = recorrentes.flatMap((r) => r.cobrancas.filter((c) => c.data.startsWith(mes)));
+    const parcelas = lancadas.all(...periodo(mes, "PF")) as { valor: number; total_parcelas: number | null; descricao_original: string | null; descricao: string | null }[];
+    const doBanco = parcelas.filter((l) => (l.total_parcelas ?? 0) > 1 || parcelaNoTexto(l.descricao_original) || parcelaNoTexto(l.descricao));
+    const manual = manuais(mes);
+    return {
+      mes, parcelas: Math.max(0, somar(doBanco.map((p) => p.valor)) + manual.lancadas),
+      previstas: (naoMandadas.get(mes) ?? 0) + manual.previstas,
+      recorrentes: somar([...fixas, ...cobradas, ...recorrentes.filter((r) => r.a_lancar.slice(0, 7) <= mes)].map((r) => r.valor)),
+    };
+  };
+}
+
 app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const hoje = diaDeHoje(), mesAtual = hoje.slice(0, 7);
   const { mes } = z.object({ mes: z.string().regex(mesRe).default(mesAtual) }).parse(req.query);
@@ -962,11 +984,12 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const { totais, inicio, anteriores, cats, orcado, esperada, origem, metas, teto } = reguaDoMes(mes, mesAtual, historico);
   const { entradas, saidas, a_caminho } = totaisDoMes(mes, "PF");
   const analisado = inicio !== null && mes >= inicio;
+  const futuro = situacao === "futuro" ? compromissosFuturos(hoje)(mes) : null;
 
   const lista = situacao === "aberto" ? listarRecorrentes("PF", hoje) : [];
   // a atrasada do mês passado ainda vem: também desconta
   const cartoes = lista.length ? lerCartoesManuais() : [];
-  const recorrentes = somar(semAsQueEstaoACaminho(lista.filter((r) => deveCobrar(r) && !pagaCartao(r, mes, cartoes) && r.a_lancar.slice(0, 7) <= mes)).map((r) => r.valor));
+  const recorrentes = somar(semAsQueEstaoACaminho(lista.filter((r) => deveCobrar(r) && !pagaCartaoNaProjecao(r, mes, cartoes) && r.a_lancar.slice(0, 7) <= mes)).map((r) => r.valor));
   // conta fixa = cobrança de recorrente (a ignorada não é), parcela ou o resto da fatura manual; o resto é o dia a dia
   const cobrancasFixas = new Set(lista.filter((r) => r.status !== "ignorada").flatMap((r) => r.cobrancas.map((c) => c.id)));
   const gastoEntre = (de: string, ate: string, fixa?: boolean) =>
@@ -1009,7 +1032,8 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
     orcado, gasto: saidas, sobra: entradas - saidas, metas, teto, projecao,
     nao_apareceu: situacao === "aberto" ? naoApareceuPF(hoje) : [],
     a_caminho,
-    parcelas_previstas: situacao === "futuro" ? (previstasPF(hoje).get(mes) ?? 0) : 0, // fora do gasto
+    comprometido: futuro && (futuro.parcelas + futuro.previstas + futuro.recorrentes),
+    parcelas_previstas: futuro?.previstas ?? 0, // fora do gasto
     nivel: contra && nivelDo(contra.gasto, orcado, contra.renda, metas),
     falta_metas: contra ? faltaParaMetas(contra.gasto, contra.renda, metas) : 0,
     dia_a_dia: diaADia && {
@@ -1067,24 +1091,11 @@ app.get("/api/analises", async (req): Promise<Analises> => {
   })).filter((c) => c.gasto || c.normal || c.mes_passado || c.orcado);
 
   // já comprometido: o que já está lançado nos próximos meses (parcelas), as parcelas que o banco não mandou e as recorrentes, se continuarem
-  const naoMandadas = previstasPF(hoje);
-  const lista = listarRecorrentes("PF", hoje);
-  // As saídas de conta já vêm de Contas do mês, com a prioridade dos cadastros e das faturas.
-  const recorrentes = lista.filter((r) => r.cartao && deveCobrar(r));
-  const lancadas = db.prepare(`SELECT COALESCE(SUM(${GASTO}),0) AS valor ${BASE_RESUMO} AND l.total_parcelas > 1 AND l.fatura_mes IS NULL`);
-  let total_contas_proximo_mes = 0;
-  const comprometido = Array.from({ length: MESES_A_FRENTE }, (_, i) => somarMes(mesAtual, i + 1)).map((m) => {
-    const contas = compromissosDoMes(m, hoje, lista, historico);
-    if (m === somarMes(mesAtual, 1)) total_contas_proximo_mes = contas.total;
-    const manuais = contas.linhas.flatMap((l) => l.tipo === "fatura" && l.manual ? l.parcelas : []);
-    const fixas = contas.linhas.filter((l) => l.tipo === "manual" || l.tipo === "recorrente");
-    const cobradas = recorrentes.flatMap((r) => r.cobrancas.filter((c) => c.data.startsWith(m)));
-    return {
-      mes: m, parcelas: Math.max(0, (lancadas.get(...periodo(m, "PF")) as { valor: number }).valor + somar(manuais.filter((p) => !p.prevista).map((p) => p.valor))),
-      previstas: (naoMandadas.get(m) ?? 0) + somar(manuais.filter((p) => p.prevista).map((p) => p.valor)),
-      recorrentes: somar([...fixas, ...cobradas, ...recorrentes.filter((r) => r.a_lancar.slice(0, 7) <= m)].map((r) => r.valor)),
-      esperada: contas.renda.esperada,
-    };
+  const lista = listarRecorrentes("PF", hoje), prever = compromissosFuturos(hoje, lista);
+  const total_contas_proximo_mes = compromissosDoMes(somarMes(mesAtual, 1), hoje, lista, historico).total;
+  const comprometido = Array.from({ length: MESES_A_FRENTE }, (_, i) => {
+    const m = somarMes(mesAtual, i + 1);
+    return { ...prever(m), esperada: reguaDoMes(m, mesAtual, historico).esperada };
   });
 
   return {

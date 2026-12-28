@@ -1,6 +1,6 @@
 /**
- * Contas do mês (docs/specs/lote-7.md): o mês pelo dinheiro que sai da conta, no mês em que sai. Lente de caixa e só leitura: nada daqui
- * soma em Resumo, Orçamento, alarme, Análises, metas ou patrimônio. Uma linha por conta cadastrada à mão, por recorrente que sai de conta e
+ * Contas do mês (docs/specs/lote-7.md): o mês pelo dinheiro que sai da conta, no mês em que sai. O total de caixa aparece à parte
+ * em Análises. Resumo e Análises compartilham a previsão de parcelas e contas. Uma linha por conta cadastrada à mão, por recorrente que sai de conta e
  * por fatura de cartão PF visível; o que é pago no cartão está dentro da fatura. As funções puras montam um mês: a aba Ano chama as mesmas.
  */
 import { comprasACaminhoDosCartoes } from "./a-caminho.js";
@@ -63,7 +63,7 @@ export function linhasDeRecorrentes(
 export const normalizarTexto = (texto: string) => nomeDe(chaveDe(texto));
 export const MINIMO_LETRAS_DO_TEXTO = 3;
 
-const vale = (c: CompromissoCadastrado, mes: string) => c.inicio <= mes && (c.fim === null || mes <= c.fim);
+export const vale = (c: CompromissoCadastrado, mes: string) => c.inicio <= mes && (c.fim === null || mes <= c.fim);
 
 /**
  * Quem paga cada conta à mão no mês: o candidato cujo nome contém o texto. Disputa (duas contas, ou dois candidatos): cada conta fica com o de
@@ -304,8 +304,12 @@ export const lerCartoesManuais = () => db.prepare(
     "SELECT id, dia_vencimento, dia_fechamento, comeca_em, texto_pagamento FROM contas WHERE item_id IS NULL AND tipo = 'CREDIT' AND comeca_em IS NOT NULL",
   ).all() as unknown as CartaoManual[];
 
-export const pagaCartao = (r: Recorrente, mes: string, cartoes: Pick<CartaoManual, "comeca_em" | "texto_pagamento">[]) =>
+const pagaCartao = (r: Recorrente, mes: string, cartoes: Pick<CartaoManual, "comeca_em" | "texto_pagamento">[]) =>
   !r.cartao && cartoes.some((k) => !!k.texto_pagamento && k.comeca_em <= mes && nomeDe(r.chave).includes(k.texto_pagamento));
+
+// Na projeção, uma cobrança que continuou como gasto depois do cadastro não é pagamento do cartão.
+export const pagaCartaoNaProjecao = (r: Recorrente, mes: string, cartoes: CartaoManual[]) =>
+  pagaCartao(r, mes, cartoes.filter((k) => r.ultima.slice(0, 7) < k.comeca_em || r.categoria === "Pagamento de fatura"));
 
 interface PagamentoManual { id: string; data: string; valor: number; nome: string; paga_conta_id: string | null; dono?: string | null }
 
@@ -318,7 +322,43 @@ export const donoDoPagamento = (p: PagamentoManual, cartoes: CartaoManual[]) =>
   cartoes
     .filter((k) => !!k.texto_pagamento && p.data >= `${k.comeca_em}-01` && p.nome.includes(k.texto_pagamento))
     .sort((a, b) => b.texto_pagamento!.length - a.texto_pagamento!.length || a.id.localeCompare(b.id))[0]?.id ?? null;
-interface LancadoNoManual { valor: number; fatura_mes: string; descricao: string; parcela: number | null; total_parcelas: number | null }
+interface LancadoNoManual { ignorado?: number; valor: number; fatura_mes: string; descricao: string; parcela: number | null; total_parcelas: number | null }
+
+function previstasManuais(parcelada: LancadoNoManual[], mes: string) {
+  const recentes = new Map<string, LancadoNoManual>();
+  for (const l of parcelada) {
+    const chave = `${semParcela(l.descricao)}|${l.total_parcelas}|${l.valor}`, j = recentes.get(chave);
+    if (!j || l.fatura_mes > j.fatura_mes || (l.fatura_mes === j.fatura_mes && l.parcela! > j.parcela!)) recentes.set(chave, l);
+  }
+  return [...recentes.values()].flatMap((l) => {
+    const k = mesesEntre(l.fatura_mes, mes), parcela = l.parcela! + k;
+    return !l.ignorado && k > 0 && parcela <= l.total_parcelas! ? [{ descricao: semParcela(l.descricao), parcela, total: l.total_parcelas!, valor: -l.valor, prevista: true }] : [];
+  });
+}
+
+/** A previsão independe do total informado da fatura, que só decide o caixa. */
+export function parcelasManuaisPF() {
+  const compras = db.prepare(`SELECT l.conta_id, l.valor_centavos AS valor, l.fatura_mes, ct.comeca_em,
+      COALESCE(l.descricao, l.descricao_original, '') AS descricao, l.parcela, l.total_parcelas, l.ignorado
+    FROM lancamentos l JOIN contas ct ON ct.id = l.conta_id
+    WHERE ct.item_id IS NULL AND ct.tipo = 'CREDIT' AND ct.pessoa = 'PF' AND ct.oculta = 0
+      AND l.fatura_mes IS NOT NULL AND l.total_parcelas > 1 AND l.status IS NOT 'REMOVIDO'`).all() as unknown as
+      (LancadoNoManual & { conta_id: string; comeca_em: string; ignorado: number })[];
+  const porCartao = new Map<string, typeof compras>();
+  for (const l of compras) {
+    if (!porCartao.has(l.conta_id)) porCartao.set(l.conta_id, []);
+    porCartao.get(l.conta_id)!.push(l);
+  }
+  return (mes: string) => {
+    let lancadas = 0, previstas = 0;
+    for (const cartao of porCartao.values()) {
+      if (cartao[0].comeca_em > mes) continue;
+      lancadas -= somar(cartao.filter((l) => !l.ignorado && l.fatura_mes === mes).map((l) => l.valor));
+      previstas += somar(previstasManuais(cartao.filter((l) => l.parcela !== null), mes).map((p) => p.valor));
+    }
+    return { lancadas, previstas };
+  };
+}
 
 /** O dia `dia` em `mes`; 31 vira o último dia. */
 const noDia = (mes: string, dia: number) => `${mes}-${String(Math.min(dia, diasDoMes(mes))).padStart(2, "0")}`;
@@ -360,15 +400,7 @@ export function faturaManual(
   if (mes < mesAtual) return [{ ...linha, sem_fatura: true, valor: 0, situacao: "a_pagar" }];
   // item 88: as parcelas que ainda vêm (cada compra pela fatura mais recente em que aparece) + a média do que não é parcela
   const parcelada = lancados.filter((l) => (l.total_parcelas ?? 0) > 1 && l.parcela !== null);
-  const recentes = new Map<string, LancadoNoManual>();
-  for (const l of parcelada) {
-    const chave = `${semParcela(l.descricao)}|${l.total_parcelas}|${l.valor}`, j = recentes.get(chave);
-    if (!j || l.fatura_mes > j.fatura_mes || (l.fatura_mes === j.fatura_mes && l.parcela! > j.parcela!)) recentes.set(chave, l);
-  }
-  const previstas = [...recentes.values()].flatMap((l) => {
-    const k = mesesEntre(l.fatura_mes, mes), parcela = l.parcela! + k;
-    return k > 0 && parcela <= l.total_parcelas! ? [{ descricao: semParcela(l.descricao), parcela, total: l.total_parcelas!, valor: -l.valor, prevista: true }] : [];
-  });
+  const previstas = previstasManuais(parcelada, mes);
   const naoParcela = (m: string, v: number) => Math.max(0, v - somar(parcelada.filter((l) => l.fatura_mes === m).map((l) => -l.valor)));
   const ultimas = [...valores].filter(([m]) => m < mes).sort(([a], [b]) => a.localeCompare(b)).slice(-3).map(([m, v]) => naoParcela(m, v));
   const media = ultimas.length ? Math.round(somar(ultimas) / ultimas.length) : 0, somaPrevistas = somar(previstas.map((p) => p.valor));
