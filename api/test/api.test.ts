@@ -634,29 +634,6 @@ test("Mercado Pago: o fim do mês e o dia 5 representam a mesma parcela, sem mex
   } finally { db.exec("ROLLBACK TO virada; RELEASE virada"); }
 });
 
-test("comprometido: cada conta substitui no máximo uma recorrente da mesma empresa", async () => {
-  const ver = async () => (await chamar("GET", "/api/analises")).d.comprometido[0];
-  const { mes, recorrentes } = await ver();
-  db.exec("SAVEPOINT energia");
-  try {
-    const banco = novaConta("BANK");
-    const serie = (descricao_original: string, valor: number) => {
-      for (const i of [2, 3, 4, 5]) novoLanc(banco, somarMes(mes, -i) + "-20", -valor, MERCADO, { descricao_original });
-    };
-    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Luz',15000,20,'eletrica',?)").run(mes);
-    serie("Eletrica", 8000);
-    assert.equal((await ver()).recorrentes - recorrentes, 23000);
-    db.prepare("UPDATE compromissos SET inicio = ? WHERE texto = 'eletrica'").run(somarMes(mes, -2));
-    assert.equal((await ver()).recorrentes - recorrentes, 15000); // o pagamento conhecido prevalece mesmo com valor distante
-    db.prepare("UPDATE compromissos SET inicio = ? WHERE texto = 'eletrica'").run(mes);
-    serie("Eletrica", 15000);
-    assert.equal((await ver()).recorrentes - recorrentes, 23000);
-    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Sol',7000,20,'sol',?)").run(mes);
-    serie("Escola Solar", 50000);
-    assert.equal((await ver()).recorrentes - recorrentes, 80000);
-  } finally { db.exec("ROLLBACK TO energia; RELEASE energia"); }
-});
-
 test("comprometido: parcelas manuais até a última, conta só na vigência e sem compras à vista", async () => {
   const ver = async () => (await chamar("GET", "/api/analises")).d;
   const { mes_atual: atual, comprometido: antes } = await ver();
@@ -727,6 +704,29 @@ test("comprometido: parcelas manuais até a última, conta só na vigência e se
     novoLanc("lua", mes(2) + "-12", -3400, TRANSFERENCIA, { descricao: "Envio", parcela: 1, total_parcelas: 3, fatura_mes: mes(2) });
     assert.deepEqual((await ver()).comprometido, semEnvio);
   } finally { db.exec("ROLLBACK TO previsao; RELEASE previsao"); }
+});
+
+test("comprometido: cada conta substitui no máximo uma recorrente da mesma empresa", async () => {
+  const ver = async () => (await chamar("GET", "/api/analises")).d.comprometido[0];
+  const { mes, recorrentes } = await ver();
+  db.exec("SAVEPOINT energia");
+  try {
+    const banco = novaConta("BANK");
+    const serie = (descricao_original: string, valor: number) => {
+      for (const i of [2, 3, 4, 5]) novoLanc(banco, somarMes(mes, -i) + "-20", -valor, MERCADO, { descricao_original });
+    };
+    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Luz',15000,20,'eletrica',?)").run(mes);
+    serie("Eletrica", 8000);
+    assert.equal((await ver()).recorrentes - recorrentes, 23000);
+    db.prepare("UPDATE compromissos SET inicio = ? WHERE texto = 'eletrica'").run(somarMes(mes, -2));
+    assert.equal((await ver()).recorrentes - recorrentes, 15000); // o pagamento conhecido prevalece mesmo com valor distante
+    db.prepare("UPDATE compromissos SET inicio = ? WHERE texto = 'eletrica'").run(mes);
+    serie("Eletrica", 15000);
+    assert.equal((await ver()).recorrentes - recorrentes, 23000);
+    db.prepare("INSERT INTO compromissos (nome,valor_centavos,dia,texto,inicio) VALUES ('Sol',7000,20,'sol',?)").run(mes);
+    serie("Escola Solar", 50000);
+    assert.equal((await ver()).recorrentes - recorrentes, 80000);
+  } finally { db.exec("ROLLBACK TO energia; RELEASE energia"); }
 });
 
 
