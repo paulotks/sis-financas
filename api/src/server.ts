@@ -20,7 +20,7 @@ import { chaveDe, deveCobrar } from "./recorrentes.js";
 import { diasDoMes, faltaParaMetas, fechadosAntes, mediana, MESES_ACUMULADO, nivelDo, projetarMes, somarMes } from "./ritmo.js";
 import { datarParcelas, salvarConexao, sincronizar, sincronizarAtualizados } from "./sync.js";
 import {
-  aCaminhoDoMes, BASE_RESUMO, diasComDado, ENTRADA, ESTORNO, fimDoMes, GASTO, gastosPorCategoria, historicoPF, LANCAMENTOS, listarRecorrentes, naoApareceuPF,
+  aCaminhoDoMes, BASE_RESUMO, DATA_GASTO, diasComDado, ENTRADA, ESTORNO, fimDoMes, GASTO, gastosPorCategoria, historicoPF, LANCAMENTOS, listarRecorrentes, naoApareceuPF,
   NO_RESUMO, normalPorCategoria, periodo, previstasPF, reguaDoMes, SOMA, somar, totaisDoMes, ultimoDiaComDado,
 } from "./totais.js";
 import { carregarRegras, limparCacheCategorias, NOMES_FIXOS, previaDaRegra, PRIORIDADE_PADRAO, reaplicarRegras, regraIgual } from "./categorizar.js";
@@ -431,7 +431,7 @@ function filtroDeLancamentos(query: unknown) {
     .parse(query);
   const onde: string[] = ["ct.oculta = 0", VISIVEL];
   const vals: (string | number)[] = [];
-  if (q.mes) (onde.push("l.data BETWEEN ? AND ?"), vals.push(`${q.mes}-01`, fimDoMes(q.mes)));
+  if (q.mes) (onde.push(`${DATA_GASTO} BETWEEN ? AND ?`), vals.push(`${q.mes}-01`, fimDoMes(q.mes)));
   if (q.conta === "cartoes") onde.push("ct.tipo IS 'CREDIT'");
   else if (q.conta === "contas") onde.push("ct.tipo IS NOT 'CREDIT'"); // o que não é cartão é conta, como na tela
   else if (q.conta) (onde.push("l.conta_id = ?"), vals.push(q.conta));
@@ -790,7 +790,7 @@ app.get("/api/orcamento", async (req): Promise<Orcamento> => {
     }))
     .filter((c) => c.grupo !== "renda" || c.realizado); // renda só aparece se teve saída (para o total bater com o Resumo)
   const entradas = db.prepare(
-    `SELECT l.categoria_id, substr(l.data,1,7) AS mes, SUM(${ENTRADA}) AS total ${BASE_RESUMO} GROUP BY 1, 2 HAVING COUNT(${ENTRADA}) > 0`,
+    `SELECT l.categoria_id, substr(${DATA_GASTO},1,7) AS mes, SUM(${ENTRADA}) AS total ${BASE_RESUMO} GROUP BY 1, 2 HAVING COUNT(${ENTRADA}) > 0`,
   );
   const doMes = entradas.all(...periodo(mes, "PF")) as { categoria_id: number | null; total: number }[];
   const antes = anteriores.length
@@ -1045,7 +1045,7 @@ app.get("/api/analises", async (req): Promise<Analises> => {
   // dia a dia: gasto acumulado do mês (no aberto, até o último dia com dado do banco) contra o mês anterior
   const regua = reguaDoMes(mes, mesAtual, historico), dados_ate = ultimoDiaComDado(hoje);
   const porDia = (m: string) => {
-    const dias = db.prepare(`SELECT l.data AS data, SUM(${GASTO}) AS total ${BASE_RESUMO} GROUP BY 1`).all(...periodo(m, "PF")) as { data: string; total: number | null }[];
+    const dias = db.prepare(`SELECT ${DATA_GASTO} AS data, SUM(${GASTO}) AS total ${BASE_RESUMO} GROUP BY 1`).all(...periodo(m, "PF")) as { data: string; total: number | null }[];
     const caminho = aCaminhoDoMes(m, "PF").cartoes.flatMap((c) => c.aumentos ?? []);
     let soma = 0;
     return Array.from({ length: m === mesAtual ? diasComDado(m, dados_ate) : diasDoMes(m) }, (_, i) =>

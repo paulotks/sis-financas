@@ -3,6 +3,7 @@
  * (as rotas ficam em server.ts).
  */
 import { comprasACaminhoDosCartoes, RUIDO } from "./a-caminho.js";
+import { bancosComParcelaNoFimDoMes } from "./adaptadores.js";
 import { db } from "./db.js";
 import { faltasDosCartoes, previstas } from "./faltas.js";
 import { metasDoMes } from "./metas.js";
@@ -20,9 +21,16 @@ export const SOMA = "l.ignorado = 0 AND l.status IS NOT 'REMOVIDO'";
 export const NO_RESUMO = `${SOMA} AND cat.grupo IS NOT 'transferencia'`;
 /** Crédito em cartão que não é pagamento de fatura nem transferência. */
 export const ESTORNO = `ct.tipo IS 'CREDIT' AND l.valor_centavos > 0 AND ${NO_RESUMO}`;
+// Só na leitura do gasto. A fatura usa a data original para achar o ciclo e meses fechados ficam intactos.
+export const DATA_GASTO = `CASE WHEN l.total_parcelas > 1 AND l.parcela > 1 AND l.valor_centavos < 0 AND ct.tipo = 'CREDIT'
+  AND l.data >= date('now','localtime','start of month') AND l.data = date(l.data,'start of month','+1 month','-1 day')
+  AND ct.item_id IN (SELECT item_id FROM conexoes WHERE banco IN (${bancosComParcelaNoFimDoMes.map((b) => `'${b}'`).join(",")}))
+  AND NOT EXISTS (SELECT 1 FROM faturas f WHERE f.id = l.fatura_id AND substr(f.vencimento,1,7) = substr(l.data,1,7))
+  THEN date(l.data,'+1 day') ELSE l.data END`;
+
 /** O que conta no mês. Resumo e orçamento usam este mesmo trecho: se um mudar, o outro muda junto. */
 export const BASE_RESUMO = `${LANCAMENTOS}
-  WHERE l.data BETWEEN ? AND ? AND ct.pessoa = ? AND ct.oculta = 0 AND ${NO_RESUMO}`;
+  WHERE ${DATA_GASTO} BETWEEN ? AND ? AND ct.pessoa = ? AND ct.oculta = 0 AND ${NO_RESUMO}`;
 /**
  * Gasto em centavos positivos; NULL = é entrada. Dinheiro que entra já com categoria de gasto é estorno ou reembolso e abate a
  * categoria. Sem categoria não abate: pode ser renda, ou um pagamento de fatura ainda não marcado como transferência.
@@ -88,7 +96,7 @@ export const somar = (ns: (number | null)[]) => ns.reduce<number>((s, n) => s + 
 
 export function totaisPorMes(ate: string) {
   const totais = db.prepare(
-    `SELECT substr(l.data,1,7) AS mes, COALESCE(SUM(${ENTRADA}),0) AS entradas,
+    `SELECT substr(${DATA_GASTO},1,7) AS mes, COALESCE(SUM(${ENTRADA}),0) AS entradas,
             COALESCE(SUM(CASE WHEN cat.grupo = 'renda' THEN ${ENTRADA} END),0) AS renda, COALESCE(SUM(${GASTO}),0) AS gasto
      ${BASE_RESUMO} GROUP BY 1 ORDER BY 1`,
   ).all("0000-01-01", fimDoMes(ate), "PF") as unknown as TotalMes[];

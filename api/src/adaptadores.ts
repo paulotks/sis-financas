@@ -63,6 +63,8 @@ interface Contexto {
   temRegra: (l: Linha) => boolean;
 }
 interface Adaptador {
+  /** O último dia do mês representa a parcela da fatura seguinte. */
+  parcelaNoFimDoMes?: boolean;
   nome: string;
   /**
    * Movimento interno que vem em par (+X e -X). A Pluggy dá categorias diferentes às duas pernas (Internal, Investments,
@@ -133,6 +135,7 @@ const ADAPTADORES: Record<string, Adaptador> = {
   },
   "323": {
     nome: "Mercado Pago",
+    parcelaNoFimDoMes: true,
     internos: [
       [/^dinheiro (reservado|retirado)\b/, "Transferência entre contas"], // cofrinhos
       [/^débito automático (fatura|total)\b/, "Pagamento de fatura"], // perna da conta e perna do cartão
@@ -186,6 +189,8 @@ export const horaLocal = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.h
 /** Banco sem a peça, ou que ainda não se sabe: não aceita. */
 export const aceitaAntecipado = (banco: string | null) => !!ADAPTADORES[banco ?? ""]?.antecipados;
 /** Banco sem a peça, ou que ainda não se sabe: nada a fazer, a parcela fica no `date` que o banco mandou. */
+export const bancosComParcelaNoFimDoMes = Object.keys(ADAPTADORES).filter((b) => ADAPTADORES[b].parcelaNoFimDoMes);
+
 export const dataDaParcela = (banco: string | null) => ADAPTADORES[banco ?? ""]?.dataDaParcela;
 /** Banco sem a peça, ou que ainda não se sabe: nenhuma compra adiada. */
 export const comprasAdiadas = (banco: string | null, movimentos: MovimentoDoCartao[]) => ADAPTADORES[banco ?? ""]?.comprasAdiadas?.(movimentos) ?? [];

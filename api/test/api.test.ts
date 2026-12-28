@@ -603,6 +603,32 @@ const novoLanc = (conta: string, data: string, valor: number, categoria: number 
 };
 const MERCADO = 3, RENDA = 18, TRANSFERENCIA = 19;
 
+test("Mercado Pago: o fim do mês e o dia 5 representam a mesma parcela, sem mexer em mês fechado", async () => {
+  const ver = async () => (await chamar("GET", "/api/analises")).d;
+  const { mes_atual: mes, comprometido } = await ver();
+  const proximo = somarMes(mes, 1), passado = somarMes(mes, -1);
+  const gasto = async (m: string) => (await chamar("GET", "/api/resumo?mes=" + m)).d.saidas;
+  const fim = (m: string) => (db.prepare("SELECT date(?, '+1 month', '-1 day') AS d").get(m + "-01") as { d: string }).d;
+  db.exec("SAVEPOINT virada");
+  try {
+    db.exec("INSERT INTO conexoes (item_id,banco) VALUES ('virada','323')");
+    const c = novaConta("CREDIT", { item: "virada" });
+    const antes = await gasto(mes), fechado = await gasto(passado);
+    const parcela = (data: string, n: number) => novoLanc(c, data, -1700, MERCADO, { parcela: n, total_parcelas: 6, descricao: "Papelaria" });
+    parcela(fim(passado), 2);
+    parcela(mes + "-05", 3);
+    parcela(fim(mes), 4);
+    const conferir = async () => {
+      assert.equal(await gasto(passado), fechado + 1700);
+      assert.equal(await gasto(mes), antes + 1700);
+      assert.equal((await ver()).comprometido[0].parcelas, comprometido[0].parcelas + 1700);
+    };
+    await conferir();
+    db.prepare("UPDATE lancamentos SET data = ? WHERE conta_id = ? AND parcela = 4").run(proximo + "-05", c);
+    await conferir();
+  } finally { db.exec("ROLLBACK TO virada; RELEASE virada"); }
+});
+
 test("comprometido: parcelas manuais até a última, conta só na vigência e sem compras à vista", async () => {
   const ver = async () => (await chamar("GET", "/api/analises")).d;
   const { mes_atual: atual, comprometido: antes } = await ver();
