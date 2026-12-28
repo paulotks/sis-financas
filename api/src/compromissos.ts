@@ -330,7 +330,18 @@ function previstasManuais(parcelada: LancadoNoManual[], mes: string) {
     const chave = `${semParcela(l.descricao)}|${l.total_parcelas}|${l.valor}`, j = recentes.get(chave);
     if (!j || l.fatura_mes > j.fatura_mes || (l.fatura_mes === j.fatura_mes && l.parcela! > j.parcela!)) recentes.set(chave, l);
   }
+  // O resto em centavos pode variar entre parcelas da mesma compra.
+  const substituidas = new Set<LancadoNoManual>();
+  for (const p of parcelada) {
+    if (p.parcela === 1) continue;
+    const anteriores = parcelada.filter((l) => l.parcela! < p.parcela! && l.total_parcelas === p.total_parcelas &&
+      Math.abs(p.valor - l.valor) <= p.total_parcelas! && mesesEntre(l.fatura_mes, p.fatura_mes) === p.parcela! - l.parcela! &&
+      semParcela(l.descricao) === semParcela(p.descricao));
+    const anterior = anteriores.sort((a, b) => b.parcela! - a.parcela! || Math.abs(a.valor - p.valor) - Math.abs(b.valor - p.valor))[0];
+    if (anterior) substituidas.add(anterior);
+  }
   return [...recentes.values()].flatMap((l) => {
+    if (substituidas.has(l)) return [];
     const k = mesesEntre(l.fatura_mes, mes), parcela = l.parcela! + k;
     return !l.ignorado && k > 0 && parcela <= l.total_parcelas! ? [{ descricao: semParcela(l.descricao), parcela, total: l.total_parcelas!, valor: -l.valor, prevista: true }] : [];
   });

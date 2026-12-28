@@ -667,6 +667,14 @@ test("comprometido: parcelas manuais até a última, conta só na vigência e se
       assert.equal(m.recorrentes - antes[i].recorrentes, i === 8 || i === 9 ? 700 : 0);
     }
 
+    const segundo = await caixa(2);
+    novoLanc("lua", mes(2) + "-12", -1199, MERCADO, { descricao: "Loja", parcela: 2, total_parcelas: 11, fatura_mes: mes(2) });
+    assert.equal(await caixa(2), segundo - 1);
+    assert.equal((await ver()).comprometido[1].previstas, antes[1].previstas);
+    novoLanc("lua", mes(1) + "-12", -1205, MERCADO, { descricao: "Loja", parcela: 1, total_parcelas: 11, fatura_mes: mes(1) });
+    novoLanc("lua", mes(1) + "-12", -1200, MERCADO, { descricao: "Loja", parcela: 1, total_parcelas: 4, fatura_mes: mes(1) });
+    assert.equal(await caixa(2), segundo - 1 + 1205 + 1200);
+    db.exec("DELETE FROM lancamentos WHERE conta_id = 'lua' AND (parcela = 2 OR valor_centavos = -1205 OR total_parcelas = 4)");
     db.prepare("INSERT INTO faturas_manuais (conta_id,mes,valor_centavos) VALUES ('lua',?,8300)").run(mes(2));
     const segunda = (await ver()).comprometido[1];
     assert.deepEqual(segunda, comprometido[1]);
