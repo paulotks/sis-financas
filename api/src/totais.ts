@@ -72,9 +72,12 @@ export function totaisDoMes(mes: string, pessoa: string) {
 
 /** Parcelas que o banco ainda não mandou, das compras PF que contam no resumo, por mês. É estimativa: não entra no gasto realizado. */
 export function previstasPF(hoje: string, desde?: string) {
-  const contam = new Set((db.prepare(`SELECT l.id ${BASE_RESUMO} AND l.total_parcelas > 1`).all("0000-01-01", hoje, "PF") as { id: string }[]).map((l) => l.id));
+  const fechados = desde && desde < hoje.slice(0, 7);
+  const linhas = db.prepare(`SELECT l.id, ${DATA_GASTO} AS dia ${BASE_RESUMO} AND l.total_parcelas > 1 AND ct.item_id IS NOT NULL`)
+    .all("0000-01-01", hoje, "PF") as { id: string; dia: string }[];
+  const contam = new Map(linhas.map((l) => [l.id, l.dia]));
   const porMes = new Map<string, number>();
-  for (const p of previstas(hoje, desde)) if (contam.has(p.ultima)) porMes.set(p.mes, (porMes.get(p.mes) ?? 0) + p.valor);
+  for (const p of previstas(hoje, desde, fechados ? contam : undefined)) if (contam.has(p.ultima)) porMes.set(p.mes, (porMes.get(p.mes) ?? 0) + p.valor);
   return porMes;
 }
 

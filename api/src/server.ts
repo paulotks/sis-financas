@@ -1021,7 +1021,10 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const situacao = mes === mesAtual ? "aberto" : mes < mesAtual ? "fechado" : "futuro";
   const historico = historicoPF(mesAtual);
   const { totais, inicio, anteriores, cats, orcado, esperada, origem, metas, teto } = reguaDoMes(mes, mesAtual, historico);
-  const { entradas, saidas, a_caminho } = totaisDoMes(mes, "PF");
+  const { entradas, saidas: lancadas, a_caminho } = totaisDoMes(mes, "PF");
+  const pendentes = previstasPF(hoje, "0000-01");
+  const previstas = situacao === "fechado" ? pendentes.get(mes) ?? 0 : 0;
+  const saidas = lancadas + previstas;
   const analisado = inicio !== null && mes >= inicio;
   const futuro = situacao === "futuro" ? preverCompromissos(hoje)(mes) : null;
 
@@ -1048,8 +1051,15 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
   const dias = diasNoMes - Number(hoje.slice(8)) + 1; // contando hoje
   const livre = (teto ?? 0) - saidas - aVir;
 
-  const noFim = fechadosAntes(totais, situacao === "fechado" ? somarMes(mes, 1) : mesAtual, MESES_ACUMULADO, inicio);
-  const ganho = somar(noFim.map((t) => t.entradas)), gasto = somar(noFim.map((t) => t.gasto));
+  // Só no ritmo. Um mês pode ter apenas a parcela prevista, sem nenhum lançamento.
+  const fechados = [...totais];
+  for (const m of pendentes.keys()) {
+    if (m < mesAtual && !totais.some((t) => t.mes === m)) fechados.push({ mes: m, entradas: 0, renda: 0, gasto: 0 });
+  }
+  const noFim = fechadosAntes(fechados, situacao === "fechado" ? somarMes(mes, 1) : mesAtual, MESES_ACUMULADO, inicio)
+    .sort((a, b) => a.mes.localeCompare(b.mes));
+  const previstasNoFim = somar(noFim.map((t) => pendentes.get(t.mes) ?? 0));
+  const ganho = somar(noFim.map((t) => t.entradas)), gasto = somar(noFim.map((t) => t.gasto)) + previstasNoFim;
 
   const normalDe = normalPorCategoria(anteriores);
   const acima = situacao === "futuro" ? [] : gastosPorCategoria(mes, "PF")
@@ -1072,7 +1082,7 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
     nao_apareceu: situacao === "aberto" ? naoApareceuPF(hoje) : [],
     a_caminho,
     comprometido: futuro && (futuro.parcelas + futuro.previstas + futuro.recorrentes),
-    parcelas_previstas: futuro?.previstas ?? 0, // fora do gasto
+    parcelas_previstas: futuro?.previstas ?? previstas,
     nivel: contra && nivelDo(contra.gasto, orcado, contra.renda, metas),
     falta_metas: contra ? faltaParaMetas(contra.gasto, contra.renda, metas) : 0,
     dia_a_dia: diaADia && {
@@ -1080,7 +1090,10 @@ app.get("/api/ritmo", async (req): Promise<Ritmo> => {
       projecao: projecao && { min: projecao.min - fixas, max: projecao.max - fixas, media: projecao.media - fixas },
     },
     por_dia: situacao === "aberto" && teto !== null ? { valor: Math.trunc(livre / dias), no_ritmo: projecao && Math.round((projecao.media - saidas) / dias), livre, dias, recorrentes: aVir } : null,
-    acumulado: noFim.length ? { de: noFim[0].mes, ate: noFim.at(-1)!.mes, meses: noFim.length, entradas: ganho, gasto, sobra: ganho - gasto } : null,
+    acumulado: noFim.length ? {
+      de: noFim[0].mes, ate: noFim.at(-1)!.mes, meses: noFim.length, entradas: ganho, gasto, sobra: ganho - gasto,
+      ...(previstasNoFim > 0 && { parcelas_previstas: previstasNoFim }),
+    } : null,
     acima,
     canceladas_cobradas: lista.flatMap((r) => (r.cobrou_depois ? [{ descricao: r.descricao, ...r.cobrou_depois }] : [])),
   };

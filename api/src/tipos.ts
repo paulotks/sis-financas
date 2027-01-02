@@ -312,13 +312,13 @@ export interface Ritmo {
   nao_apareceu: { conta_id: string; conta: string | null; valor: number }[]; // só no mês aberto: teto por cartão, fora de gasto
   a_caminho: ACaminhoDoMes; // dentro de gasto; na projeção entra uma vez só, fora do ritmo
   comprometido: number | null; // parcelas, recorrentes e contas à mão em mês futuro
-  parcelas_previstas: number; // só em mês futuro; fora de gasto
+  parcelas_previstas: number; // dentro do gasto no fechado, fora no futuro
   nivel: Nivel | null;
   falta_metas: number; // quanto falta para sobrar isso (mês aberto: pela projeção)
   /** Só no mês aberto. fixas = recorrentes, contas à mão, parcelas e resto da fatura manual (lançadas + previstas); cabe = teto − fixas. */
   dia_a_dia: { fixas: number; gasto: number; cabe: number | null; projecao: { min: number; max: number; media: number } | null } | null;
   por_dia: { valor: number; no_ritmo: number | null; livre: number; dias: number; recorrentes: number } | null; // recorrentes inclui todas as fixas a vir. no_ritmo = o que a projeção supõe
-  acumulado: { de: string; ate: string; meses: number; entradas: number; gasto: number; sobra: number } | null;
+  acumulado: { de: string; ate: string; meses: number; entradas: number; gasto: number; sobra: number; parcelas_previstas?: number } | null;
   acima: { categoria_id: number; categoria: string; cor: string | null; gasto: number; normal: number; acima: number }[];
   canceladas_cobradas: { descricao: string; data: string; valor: number }[]; // só no mês aberto
 }

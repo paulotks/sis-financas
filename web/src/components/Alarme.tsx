@@ -55,7 +55,9 @@ function Manchete({ r }: { r: Ritmo }) {
         <small>{nomeDoMes(r.mes)} fechou em</small>
         <strong className={r.analisado ? cor(r.sobra) : ""}>{dinheiro(r.sobra)}</strong>
         <p className="mudo">
-          Entraram {dinheiro(r.renda.recebida)} e saíram {dinheiro(r.gasto)}.{" "}
+          Entraram {dinheiro(r.renda.recebida)} e {r.parcelas_previstas > 0
+            ? <>o alarme soma {dinheiro(r.gasto)} de gasto. Além dos {dinheiro(r.gasto - r.parcelas_previstas)} do Resumo, inclui {dinheiro(r.parcelas_previstas)} de parcelas previstas que o banco ainda não mandou.</>
+            : <>saíram {dinheiro(r.gasto)}.</>}{" "}
           {!r.analisado && "A renda deste mês está incompleta: ele fica fora da análise."}
           {r.analisado && esperada && r.gasto > r.renda.recebida && `O mês custou ${(r.gasto / esperada).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mês de renda.`}
           {r.analisado && r.metas > 0 && (r.falta_metas > 0 ? ` Com as metas (${dinheiro(r.metas)}), faltaram ${dinheiro(r.falta_metas)}.` : ` Deu para as metas (${dinheiro(r.metas)}).`)}
@@ -224,7 +226,9 @@ function Acumulado({ r }: { r: Ritmo }) {
       <p className="mudo pequeno">
         {a.meses > 1 && `De ${mesCurto(a.de)} a ${mesCurto(a.ate)}: `}
         {a.sobra < 0 ? "você gastou mais do que ganhou. " : "isto é tudo o que sobrou. "}
-        Entraram {dinheiroCurto(a.entradas)}, saíram {dinheiroCurto(a.gasto)}.
+        Entraram {dinheiroCurto(a.entradas)}, {a.parcelas_previstas
+          ? <>o gasto de {dinheiro(a.gasto)} inclui {dinheiro(a.parcelas_previstas)} de parcelas previstas que o banco ainda não mandou.</>
+          : <>saíram {dinheiroCurto(a.gasto)}.</>}
       </p>
       {r.inicio_antes && r.situacao === "aberto" && <p className="pequeno alerta">O mês inicial automático mudou (era {mesCurto(r.inicio_antes)}). <Link to="/analises">Fixar em Análises →</Link></p>}
     </>

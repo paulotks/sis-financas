@@ -57,7 +57,7 @@ export function parcelasPrevistas(parcelas: Parcela[], hoje: string, desde?: str
 }
 
 /** De todos os cartões. Quem usa escolhe o que conta: o limite conta até o lançamento ignorado. */
-export const previstas = (hoje: string, desde?: string) =>
+export const previstas = (hoje: string, desde?: string, datasDeGasto?: Map<string, string>) =>
   parcelasPrevistas(
     (db.prepare(
       `SELECT l.id, l.conta_id, l.data, -l.valor_centavos AS valor, l.parcela, l.total_parcelas AS total,
@@ -68,7 +68,7 @@ export const previstas = (hoje: string, desde?: string) =>
          AND l.data >= date(?, '-6 months') AND compra IS NOT NULL
        ORDER BY l.data`,
     ).all(hoje) as unknown as (Parcela & { compra_local: string; banco: string | null })[])
-      .map(({ compra_local, banco, ...p }) => ({ ...p, compra: horaLocal(banco) ? compra_local : p.compra })),
+      .map(({ compra_local, banco, ...p }) => ({ ...p, data: datasDeGasto?.get(p.id) ?? p.data, compra: horaLocal(banco) ? compra_local : p.compra })),
     hoje, desde,
   );
 
