@@ -31,6 +31,8 @@ export const CONVENCOES = `Assistente financeiro do Paulo, sobre os dados dele n
   conhecido (recorrentes, contas à mão e parcelas de cartões manuais e conectados em dia_a_dia.contas_fixas_do_mes, já lançadas + as que ainda vêm) e põe no ritmo só o dia a dia (do dia 10 em
   diante; antes, o mês inteiro). O alarme é do dia a dia: dia_a_dia.cabe = teto − fixas; negativo = as fixas sozinhas já passam do teto. Mês com analisado = false tem renda incompleta: não conclua prejuízo dele.
   recorrentes_previstas inclui todas as fixas que ainda vêm. O pagamento identificado de conta à mão entra nas fixas pelo valor pago.
+  No ritmo do mês fechado e em ultimos_meses_fechados, parcelas_previstas_no_gasto já está no gasto e reduz a sobra.
+  É previsão de parcelas que o banco ainda não mandou. Avise que o Resumo e Análises não somam essa previsão.
   analise_desde_mudou_era = o mês inicial automático mudou na virada do mês, e o acumulado junto: avise, e ele fixa um mês se quiser.
   normal null numa categoria = não há o que chamar de normal (sem mês anterior, gasto esporádico ou reembolso): não diga que estourou.
 - Metas (só PF): teto = renda esperada − o que as metas pedem por mês; sem renda conhecida, o teto é o orçado e as metas não descontam. Tipos:
@@ -328,6 +330,7 @@ export function criarServidor(base: string) {
           orcado: reais(r.orcado), sobra_planejada: r.renda.esperada === null ? null : reais(r.renda.esperada - r.orcado),
           metas_por_mes: reais(r.metas), falta_para_as_metas: reais(r.falta_metas),
           gasto: reais(r.gasto), ...(r.a_caminho.cartoes.length > 0 && { compras_a_caminho: enxugarACaminho(r.a_caminho) }), ...(r.situacao === "futuro" && { ja_comprometido: reais(r.comprometido), parcelas_previstas_fora_do_gasto: reais(r.parcelas_previstas) }), sobra: reais(r.sobra), sobra_sem_a_renda_extra: reais(r.sobra - r.renda.extra), teto: reais(r.teto),
+          ...(r.situacao === "fechado" && r.parcelas_previstas > 0 && { parcelas_previstas_no_gasto: reais(r.parcelas_previstas) }),
           projecao_do_gasto: r.projecao && { de: reais(r.projecao.min), ate: reais(r.projecao.max), media: reais(r.projecao.media) },
           dia_a_dia: r.dia_a_dia && {
             contas_fixas_do_mes: reais(r.dia_a_dia.fixas), cabe: reais(r.dia_a_dia.cabe), gasto: reais(r.dia_a_dia.gasto),
@@ -339,6 +342,7 @@ export function criarServidor(base: string) {
           ultimos_meses_fechados: r.acumulado && {
             de: r.acumulado.de, ate: r.acumulado.ate, meses: r.acumulado.meses,
             entrou: reais(r.acumulado.entradas), gasto: reais(r.acumulado.gasto), sobra: reais(r.acumulado.sobra),
+            ...(r.acumulado.parcelas_previstas && { parcelas_previstas_no_gasto: reais(r.acumulado.parcelas_previstas) }),
           },
           cobradas_depois_de_canceladas: r.canceladas_cobradas.map((c) => ({ descricao: c.descricao, data: c.data, valor: reais(c.valor) })),
           ...(r.situacao === "aberto" && { ainda_nao_apareceu_ate: r.nao_apareceu.map((c) => ({ cartao: c.conta, valor: reais(c.valor) })) }),

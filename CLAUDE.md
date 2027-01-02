@@ -149,7 +149,10 @@ web/src/
   Antes do início da análise, o mês que passou fica sem livre (renda incompleta). Ano até 2100.
 - **Fatura aberta** (item 96, `docs/specs/fatura-aberta.md`): cartão conectado, ciclo que já abriu, sem o total do banco (`ate_agora`). Vale lançado + parcela do ciclo que o banco não mandou +
   compra adiada que volta nela + a caminho do ciclo. Média e recorrentes que ainda vêm são **só referência**. Parcela vai por ciclo, **uma por fatura**, contando da
-  última vista, nunca pela data. `previstas(hoje)` continua só com os meses depois do atual; o ritmo pede desde o mês aberto e a fatura inclui as atrasadas (`desde`).
+  última vista, nunca pela data. `previstas(hoje)` continua só com os meses depois do atual. O ritmo e a fatura incluem as atrasadas (`desde`).
+  Só no ritmo do mês fechado e no seu acumulado, o gasto inclui as parcelas previstas de cartões conectados que o banco ainda não mandou.
+  O valor vem separado em `parcelas_previstas` (MCP: `parcelas_previstas_no_gasto`). Sai quando chega essa parcela ou uma posterior,
+  ou quando passam mais de três meses desde a base da última parcela vista, inclusive se faltava só a última. Resumo e Análises mantêm seus totais.
   **Total informado** (`faturas_informadas`): substitui o cálculo e soma só compra feita depois de `visto_em`; na dúvida, a menos. O total do banco vale mais.
   **Compra adiada** (peça `comprasAdiadas`): a compra é gasto uma vez, no mês dela; crédito e nova cobrança saem do resumo juntos ou nenhum. Sem par certo, nada muda.
 - **Tipo de loja** (item 82): `lancamentos.mcc` vem de `creditCardMetadata.payeeMCC` (só cartão); o nome sai de `mcc.ts` na API (`tipo_de_loja`).

@@ -792,6 +792,77 @@ test("ritmo: escola paga nos meses anteriores não aumenta o dia a dia", async (
   assert.equal((await ler("2035-03-25")).dia_a_dia.gasto, 15000);
 });
 
+test("ritmo fechado: parcela pendente do Mercado Pago prevê a próxima a partir do mês da fatura", async (t) => {
+  const preparar = db.prepare.bind(db);
+  t.mock.method(db, "prepare", (sql: string) => preparar(sql.replace("date('now','localtime') AS hoje", "'2035-02-01' AS hoje")));
+  db.exec("SAVEPOINT fatura_mp");
+  try {
+    db.exec("INSERT INTO conexoes (item_id,banco) VALUES ('fim','323')");
+    db.exec("INSERT OR REPLACE INTO config (chave,valor) VALUES ('inicio_analise','2034-11')");
+    const cartao = novaConta("CREDIT", { item: "fim" });
+    novoLanc(cartao, "2034-11-30", -1700, MERCADO, {
+      parcela: 2, total_parcelas: 3, status: "PENDING",
+      bruto: JSON.stringify({ creditCardMetadata: { purchaseDate: "2034-10-01T12:00:00Z" } }),
+    });
+    const ler = async (mes: string) => (await chamar("GET", "/api/ritmo?mes=" + mes)).d;
+    assert.equal((await ler("2034-11")).gasto, 0);
+    const dezembro = await ler("2034-12"), janeiro = await ler("2035-01");
+    assert.deepEqual([dezembro.gasto, dezembro.parcelas_previstas], [1700, 0]);
+    assert.deepEqual([janeiro.gasto, janeiro.parcelas_previstas], [1700, 1700]);
+    assert.equal(janeiro.acumulado.gasto, 3400);
+  } finally { db.exec("ROLLBACK TO fatura_mp; RELEASE fatura_mp"); }
+});
+
+for (const [caso, data, numero, valor] of [
+  ["no próprio mês", "2034-12-30", 7, 10000],
+  ["com centavos diferentes", "2034-12-30", 7, 9998],
+  ["no mês seguinte", "2035-01-01", 7, 10000],
+  ["posterior primeiro", "2035-01-01", 8, 10000],
+  ["última nunca chega", "", 0, 0],
+] as const) test(`ritmo fechado: parcela ${caso}`, async (t) => {
+  let hoje = "2034-12-31";
+  const preparar = db.prepare.bind(db);
+  t.mock.method(db, "prepare", (sql: string) => preparar(sql.replace("date('now','localtime') AS hoje", `'${hoje}' AS hoje`)));
+  db.exec("SAVEPOINT atraso");
+  try {
+    const banco = novaConta("BANK"), cartao = novaConta("CREDIT");
+    db.exec("INSERT OR REPLACE INTO config (chave,valor) VALUES ('inicio_analise','2034-12')");
+    novoLanc(banco, "2034-12-01", 100000, RENDA);
+    novoLanc(banco, "2034-12-02", -95000, MERCADO);
+    const parcela = (dia: string, parcela: number, gasto: number) => novoLanc(cartao, dia, -gasto, MERCADO, {
+      parcela, total_parcelas: data ? 10 : 7, bruto: JSON.stringify({ creditCardMetadata: { purchaseDate: "2034-06-01T12:00:00Z" } }),
+    });
+    const ler = async (mes = "2034-12") => (await chamar("GET", "/api/ritmo?mes=" + mes)).d;
+    hoje = "2035-01-01";
+    assert.equal((await ler()).nivel, "verde");
+    hoje = "2034-12-31";
+    parcela("2034-11-01", 6, 10000);
+    const aberto = await ler();
+    assert.equal(aberto.gasto + aberto.dia_a_dia.fixas, 105000);
+    hoje = "2035-01-01";
+    const r = await ler();
+    assert.deepEqual([r.gasto, r.parcelas_previstas, r.sobra, r.nivel], [105000, 10000, -5000, "vermelho"]);
+    assert.equal((await chamar("GET", "/api/resumo?mes=2034-12")).d.saidas, 95000);
+    const { cliente, usar } = await ligarMcp();
+    try {
+      assert.equal((await usar("ritmo_do_mes", { mes: "2034-12" })).parcelas_previstas_no_gasto, 100);
+      const a = (await usar("ritmo_do_mes")).ultimos_meses_fechados;
+      assert.deepEqual([a.gasto, a.sobra, a.parcelas_previstas_no_gasto], [1050, -50, 100]);
+    } finally { await cliente.close(); }
+    if (data) parcela(data, numero, valor);
+    else {
+      hoje = "2035-02-28";
+      assert.equal((await ler()).gasto, 105000);
+      hoje = "2035-03-01";
+    }
+    const depois = await ler();
+    assert.equal(depois.parcelas_previstas, 0);
+    assert.equal(depois.gasto, 95000 + (data.startsWith("2034") ? valor : 0));
+    assert.equal(depois.acumulado.gasto, depois.gasto);
+    assert.equal((await ler("2035-01")).gasto, data.startsWith("2035") ? valor : 0);
+  } finally { db.exec("ROLLBACK TO atraso; RELEASE atraso"); }
+});
+
 for (const dia of ["01", "15", "31"]) test(`ritmo em ${dia}/01: da previsão ao pagamento e ao detalhe das parcelas`, async (t) => {
   let hoje = "2034-12-31";
   const preparar = db.prepare.bind(db);
@@ -2257,7 +2328,8 @@ test("projeção e curva do mês param no último dia com dado de todos os banco
   assert.deepEqual([r.dados_ate, a.dia_a_dia.dados_ate, a.dia_a_dia.dias], [ontem, ontem, semA.dia_a_dia.dias.slice(0, dias)]);
   assert.equal(r.gasto, sem.gasto + gastoDeHoje); // o Resumo não muda
   assert.deepEqual([r.por_dia.dias, r.por_dia.livre], [sem.por_dia.dias, sem.por_dia.livre - gastoDeHoje]);
-  assert.equal(r.projecao.max, Math.max(antes.projecao.max, r.dia_a_dia.fixas + r.dia_a_dia.gasto)); // o gasto de hoje não entra no ritmo, só no piso do já lançado (que manda no fim do mês)
+  if (dias < 5) assert.equal(r.projecao, null); // ainda sem dias suficientes para projetar
+  else assert.equal(r.projecao.max, Math.max(antes.projecao.max, r.dia_a_dia.fixas + r.dia_a_dia.gasto)); // o gasto de hoje não entra no ritmo, só no piso do já lançado (que manda no fim do mês)
 
   // banco parado há dias não segura os outros; oculto ou PJ não conta; data no futuro não passa de hoje
   lido(OUTRO, as12(menos(9)));
